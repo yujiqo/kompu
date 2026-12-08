@@ -1,14 +1,17 @@
+mod auth;
 mod config;
 mod db;
 mod error;
 mod routes;
+mod steam;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderValue, header};
-use axum::routing::get;
+use axum::middleware;
+use axum::routing::{delete, get, post};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::services::ServeDir;
@@ -27,6 +30,7 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
 pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<Config>,
+    pub http: reqwest::Client,
 }
 
 #[tokio::main]
@@ -68,15 +72,41 @@ async fn main() {
         }
     };
 
+    let http = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent("kompu/0.1")
+        .build()
+    {
+        Ok(http) => http,
+        Err(err) => {
+            eprintln!("can't create the http client: {err}");
+            std::process::exit(1);
+        }
+    };
+
     let web_dir = config.web_dir.clone();
     let state = AppState {
         pool,
         config: Arc::new(config),
+        http,
     };
 
     let app = Router::new()
         .route("/api/health", get(routes::health::health))
+        .route("/auth/steam", get(routes::auth::login))
+        .route("/auth/steam/callback", get(routes::auth::callback))
+        .route("/auth/logout", post(routes::auth::logout))
+        .route("/api/me", get(routes::me::me))
+        .route(
+            "/api/sessions",
+            get(routes::sessions::list).delete(routes::sessions::delete_all),
+        )
+        .route("/api/sessions/{id}", delete(routes::sessions::delete_one))
         .fallback_service(ServeDir::new(web_dir))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_same_origin,
+        ))
         .layer(SetResponseHeaderLayer::overriding(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(CSP),

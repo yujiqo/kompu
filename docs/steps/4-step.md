@@ -77,4 +77,34 @@ openid.claimed_id=http://specs.openid.net/auth/2.0/identifier_select
 
 ## Handoff
 
-To be filled in by the agent that finishes this step.
+What changed:
+
+- New dependencies: reqwest 0.13.5, axum-extra 0.12.6 (`cookie`), rand 0.10.4, sha2 0.11.3, base64 0.23.1, url 2.5.9 and time 0.3.55. `Cargo.lock` changed a lot because reqwest pulls in rustls.
+- `auth.rs`: tokens, hashing, the four cookies, `verify_openid`, `AuthUser`, `require_same_origin`, and the tests from task 9.
+- `steam.rs`: `get_player_summary`.
+- `db.rs`: `User` and `Session` row types and the seven functions from task 5.
+- `routes/auth.rs`, `routes/me.rs`, `routes/sessions.rs`, wired in `main.rs`. `AppState` has `http`.
+- `error.rs`: the `#[expect(dead_code)]` is gone, every variant is used now.
+- `docs/API.md` and `docs/ARCHITECTURE.md`: auth is marked built, details below.
+
+Differences from the plan:
+
+- reqwest 0.13 renamed the feature `rustls-tls` to `rustls`, and `.form()` is behind its own `form` feature. Features used: `json`, `rustls`, `form`.
+- rand 0.10 renamed `OsRng` to `rand::rngs::SysRng`. `new_token` returns `Result` so an RNG failure becomes a 500 instead of a panic.
+- `time` is a direct dependency because `Cookie::set_max_age` takes a `time::Duration`. `serde_urlencoded` and `regex` aren't used: `url` builds the Steam URLs and parses origins, the 17-digit check is hand-written, and the callback query is read with `Query<HashMap<String, String>>`.
+- Redirects are 303 (`Redirect::to`), not 302. Browsers follow both the same way for GET.
+- Stricter checks than ARCHITECTURE.md had: `openid.return_to` must equal `<PUBLIC_URL>/auth/steam/callback?state=<state>` exactly instead of only starting with the callback URL, `openid.mode` must be `id_res`, and `openid.signed` must list `op_endpoint`, `claimed_id`, `return_to` and `response_nonce`. With only a prefix check, a leaked callback URL could be replayed together with an attacker's own login cookie. ARCHITECTURE.md describes the new checks.
+- A failure after the OpenID checks (Steam profile, DB) also redirects to `/?error=login` and logs the error, instead of returning a JSON error to a browser navigation.
+- `api_get_user` returns no row instead of raising `P0002`, so `db::get_user` turns that into `AppError::NotFound` itself.
+- Removal cookies are always sent with `Secure` and `Path=/`, since a browser ignores a `__Host-` removal without them.
+
+How it was checked: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` (5 tests) pass. With the server running: `/auth/steam` returns 303 to Steam with the expected parameters and sets `__Host-kompu_login` with `Max-Age=600`; `/api/me` without a cookie is 401; the callback without the login cookie, and with forged parameters (Steam answered `is_valid:false`), both redirect to `/?error=login` and log the reason. For the session endpoints a temporary user and sessions were created with `api_upsert_user` and `api_create_session` in psql, then deleted: `/api/me` returned the user with `syncing: false`, `/api/sessions` listed two sessions with one `is_current`, logout without `Origin` or with port 3001 was 403 and with the right `Origin` 204 with a removal cookie, after which the token gave 401. Deleting another session by id and `DELETE /api/sessions` both worked, an unknown id gave 404, and `token_hash` is 32 bytes.
+
+Not checked yet, needs the owner with a real Steam account in Chrome or Firefox: the full login ending on `/sync.html`, calling the callback URL twice, and two browsers in `GET /api/sessions`.
+
+For the next steps:
+
+- Step 5 adds the rest of `steam.rs`. Use `err.without_url()` on reqwest errors from Web API calls, because the URL contains the API key. `steam_error` there already does that wrapping.
+- `routes/me.rs` returns `syncing: false`; step 5 replaces it and adds the auto-sync.
+- `TraceLayer` logs the full callback URI including the `openid.*` parameters and the `state`. Both are single use, so it was left as is.
+- The step 1 TODO about the connection `TimeZone` is still open.

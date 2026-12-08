@@ -1,6 +1,6 @@
 # Architecture
 
-This file describes kompu as it is built. Right now the database and the backend skeleton (config, pool, errors, security headers, static files, health check) exist. The rest of the backend and the frontend sections describe the design that steps 4 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
+This file describes kompu as it is built. Right now the database, the backend skeleton (config, pool, errors, security headers, static files, health check) and auth (Steam login, sessions, `Origin` check) exist. The rest of the backend and the frontend sections describe the design that steps 4 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
 
 ## Overview
 
@@ -52,7 +52,7 @@ There are no migration files yet. Changes are edits to `schema.sql` and `api.sql
 
 ## Backend
 
-The crate lives in `backend/` and is named `kompu`. The skeleton from step 3 exists: `main.rs`, `config.rs`, `error.rs`, `db.rs` and `routes/health.rs`. `auth.rs`, `steam.rs`, `sync.rs` and the other route files are planned, and `main.rs` doesn't start a metadata worker yet.
+The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs` (only `GetPlayerSummaries`) and `routes/` with `health`, `auth`, `me` and `sessions`. `sync.rs` and the other route files are planned, and `main.rs` doesn't start a metadata worker yet.
 
 | File | Responsibility |
 | --- | --- |
@@ -65,11 +65,11 @@ The crate lives in `backend/` and is named `kompu`. The skeleton from step 3 exi
 | `db.rs` | One async function per `api_*` routine. The only file with SQL strings. |
 | `routes/*.rs` | `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals`, `dashboard`. Thin handlers. |
 
-Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`. For now it holds only `pool` and `config`; steps 4 and 5 add `http` and `sync`.
+Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`. For now it holds `pool`, `config` and `http`; step 5 adds `sync`. `http` has a 15 second timeout and the user agent `kompu/0.1`.
 
 At startup the backend calls `dotenvy::dotenv()`, which also searches parent directories, so `cargo run` in `backend/` finds the `.env` at the repository root. A missing required variable, an unreachable database (5 second acquire timeout) or a bind error stops the process with a one-line message and exit code 1. `PUBLIC_URL` is stored without a trailing slash. `Config` has a hand-written `Debug` that hides `DATABASE_URL` and `STEAM_API_KEY`. `WEB_DIR` defaults to `../web`, relative to the working directory. The pool has at most 10 connections. Ctrl-C shuts the server down gracefully. `TraceLayer` logs one line per request at the `info` level, so `RUST_LOG=kompu=info,tower_http=info` shows them.
 
-Every response, including static files and 404s, gets the three security headers listed under [Auth](#auth-planned) from `SetResponseHeaderLayer::overriding` in `main.rs`.
+Every response, including static files and 404s, gets the three security headers listed under [Auth](#auth) from `SetResponseHeaderLayer::overriding` in `main.rs`.
 
 Queries use sqlx at runtime (`sqlx::query_as::<_, T>(...)`), not the compile-time macros, so building doesn't need a live database. `NUMERIC` columns map to `rust_decimal::Decimal` (serialized as JSON numbers), `TIMESTAMPTZ` to `chrono::DateTime<Utc>`, `TEXT[]` to `Vec<String>`.
 
@@ -84,21 +84,25 @@ Queries use sqlx at runtime (`sqlx::query_as::<_, T>(...)`), not the compile-tim
 
 Backend-only errors: no or expired session is 401, bad `Origin` is 403, a sync already running is 409, a Steam failure is 502. The body is always `{"error": {"code": "not_found", "message": "..."}}`. For 500 the message is generic and the details go to the log. For a DB error mapped to 404, 409 or 422 the message is the DB's exception message, for example `Library entry 5 not found`. The mapping is `status_for_sqlstate` in `error.rs`.
 
-## Auth (planned)
+## Auth
 
 Login uses Steam OpenID 2.0. kompu never sees a Steam password or Steam session, only the user's 64-bit Steam ID, so a stolen kompu session can't touch the Steam account.
 
 1. `GET /auth/steam` generates a random `state`, sets `__Host-kompu_login=<state>` (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age=600) and redirects to `https://steamcommunity.com/openid/login` with `openid.return_to=<PUBLIC_URL>/auth/steam/callback?state=<state>` and `openid.realm=<PUBLIC_URL>`.
-2. `GET /auth/steam/callback` checks that the `state` query value equals the login cookie and clears the cookie. This stops an attacker from logging a victim into the attacker's account.
-3. It checks `openid.op_endpoint` is `https://steamcommunity.com/openid/login`, `openid.return_to` starts with our exact callback URL, and `openid.claimed_id` matches `^https://steamcommunity.com/openid/id/(\d{17})$`.
+2. `GET /auth/steam/callback` checks that the `state` query value equals the login cookie and clears the cookie on every outcome. This stops an attacker from logging a victim into the attacker's account.
+3. It checks `openid.mode` is `id_res`, `openid.op_endpoint` is `https://steamcommunity.com/openid/login`, `openid.return_to` is exactly `<PUBLIC_URL>/auth/steam/callback?state=<state>` with the same `state`, `openid.claimed_id` is `https://steamcommunity.com/openid/id/` followed by exactly 17 digits, and `openid.signed` lists `op_endpoint`, `claimed_id`, `return_to` and `response_nonce`. The exact `return_to` binds Steam's signed answer to the login cookie, so a leaked callback URL can't be replayed with another browser's login cookie. `check_authentication` only vouches for the signed fields, hence the `openid.signed` check.
 4. It POSTs every `openid.*` parameter back to Steam with `openid.mode=check_authentication` and requires `is_valid:true` in the response.
 5. It fetches the profile with `GetPlayerSummaries`, calls `api_upsert_user`, creates a new session and redirects to `/sync.html` when the user has never synced, otherwise to `/library.html`.
 
-Sessions are server-side. The cookie holds 32 random bytes from the OS RNG, base64url encoded. The DB stores only the SHA-256 of the token in `sessions.token_hash`, so a leaked database can't be used to log in. A session expires after 7 days without use or 30 days after creation, whichever comes first. Every login creates a new session. Logout deletes the row; "log out everywhere" deletes all of the user's rows.
+All redirects are 303 (axum's `Redirect::to`). Any failure in steps 2 to 5 logs the reason and redirects to `/?error=login`, so the user never learns which check failed. The checks live in `auth::verify_openid`.
+
+Sessions are server-side. The cookie holds 32 random bytes from the OS RNG (`rand::rngs::SysRng`, which is what rand 0.10 calls `OsRng`), base64url encoded without padding. The DB stores only the SHA-256 of the token in `sessions.token_hash`, so a leaked database can't be used to log in. A session expires after 7 days without use or 30 days after creation, whichever comes first. Every login creates a new session. Logout deletes the row; "log out everywhere" deletes all of the user's rows.
 
 The cookie is `__Host-kompu_session` with `HttpOnly; Secure; SameSite=Lax; Path=/` and no `Domain`. `HttpOnly` keeps it away from JavaScript, `__Host-` and `Secure` pin it to our exact host over HTTPS, `Lax` keeps it off cross-site POSTs. Chrome and Firefox treat `http://localhost` as secure, so this works locally. TODO: Safari does not, test in Chrome or Firefox.
 
-Every request with a method other than GET, HEAD or OPTIONS must carry an `Origin` header equal to the origin of `PUBLIC_URL`, or it gets a 403.
+Every request with a method other than GET, HEAD or OPTIONS must carry an `Origin` header equal to the origin of `PUBLIC_URL` (scheme, host and port), or it gets a 403. This is `auth::require_same_origin`, applied to the whole router with `middleware::from_fn_with_state`.
+
+`AuthUser` is an extractor: a handler that takes it gets a 401 unless the session cookie hashes to a live row in `api_get_session_user`. Each lookup also bumps `last_seen_at`.
 
 Every response carries:
 

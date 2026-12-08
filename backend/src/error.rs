@@ -4,10 +4,6 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
 #[derive(Debug, thiserror::Error)]
-#[expect(
-    dead_code,
-    reason = "auth and steam variants are used from steps 4 and 5"
-)]
 pub enum AppError {
     #[error("not logged in")]
     Unauthorized,

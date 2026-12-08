@@ -2,7 +2,7 @@
 
 Every endpoint of the backend, the DB routine it calls, its input and its output. Paths under `/api` return JSON. Paths under `/auth` redirect. Static files from `web/` are served for everything else.
 
-Status: only `GET /api/health` is built (step 3). The rest is planned. Each step that adds an endpoint updates its entry here to match the code.
+Status: health (step 3) and auth and sessions (step 4) are built. The rest is planned. Each step that adds an endpoint updates its entry here to match the code.
 
 ## Conventions
 
@@ -42,8 +42,8 @@ Note { id, entry_id, notes, created_at, updated_at|null }
 
 | Method and path | DB | Input | Output |
 | --- | --- | --- | --- |
-| `GET /auth/steam` | none | none | 302 to Steam, sets `__Host-kompu_login` |
-| `GET /auth/steam/callback` | `api_upsert_user`, `api_create_session`, `api_get_user` | Steam's `openid.*` query, `state` | 302 to `/sync.html` (never synced) or `/library.html`, sets `__Host-kompu_session`. On failure 302 to `/?error=login` |
+| `GET /auth/steam` | none | none | 303 to Steam, sets `__Host-kompu_login` |
+| `GET /auth/steam/callback` | `api_upsert_user`, `api_create_session`, `api_get_user` | Steam's `openid.*` query, `state` | 303 to `/sync.html` (never synced) or `/library.html`, sets `__Host-kompu_session` and always clears `__Host-kompu_login`. On failure 303 to `/?error=login` |
 | `POST /auth/logout` | `api_delete_session(user_id, session_id)` | none | 204, clears the cookie |
 | `GET /api/me` | `api_get_user(user_id)` | none | `{id, display_name, avatar_url, steam_id, created_at, steam_synced_at, syncing: bool}`. Starts a background sync when `steam_synced_at` is null or older than an hour and no run is active |
 | `GET /api/sessions` | `api_get_sessions(user_id, session_id)` | none | `[{id, user_agent, created_at, last_seen_at, expires_at, is_current}]` |
