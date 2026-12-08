@@ -4,6 +4,7 @@ mod db;
 mod error;
 mod routes;
 mod steam;
+mod sync;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +22,7 @@ use tracing::Level;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
+use crate::sync::SyncHub;
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
     img-src 'self' https://*.steamstatic.com; connect-src 'self'; object-src 'none'; \
@@ -31,6 +33,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<Config>,
     pub http: reqwest::Client,
+    pub sync: SyncHub,
 }
 
 #[tokio::main]
@@ -85,11 +88,14 @@ async fn main() {
     };
 
     let web_dir = config.web_dir.clone();
+    let (sync, metadata_queue) = SyncHub::new();
     let state = AppState {
         pool,
         config: Arc::new(config),
         http,
+        sync,
     };
+    tokio::spawn(sync::metadata_worker(state.clone(), metadata_queue));
 
     let app = Router::new()
         .route("/api/health", get(routes::health::health))
@@ -102,6 +108,8 @@ async fn main() {
             get(routes::sessions::list).delete(routes::sessions::delete_all),
         )
         .route("/api/sessions/{id}", delete(routes::sessions::delete_one))
+        .route("/api/sync", post(routes::sync::start))
+        .route("/api/sync/events", get(routes::sync::events))
         .fallback_service(ServeDir::new(web_dir))
         .layer(middleware::from_fn_with_state(
             state.clone(),

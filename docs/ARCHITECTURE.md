@@ -1,6 +1,6 @@
 # Architecture
 
-This file describes kompu as it is built. Right now the database, the backend skeleton (config, pool, errors, security headers, static files, health check) and auth (Steam login, sessions, `Origin` check) exist. The rest of the backend and the frontend sections describe the design that steps 4 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
+This file describes kompu as it is built. Right now the database, the backend skeleton (config, pool, errors, security headers, static files, health check), auth (Steam login, sessions, `Origin` check) and sync (Steam import, achievements, SSE progress, metadata worker) exist. The rest of the backend and the frontend sections describe the design that steps 6 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
 
 ## Overview
 
@@ -52,7 +52,7 @@ There are no migration files yet. Changes are edits to `schema.sql` and `api.sql
 
 ## Backend
 
-The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs` (only `GetPlayerSummaries`) and `routes/` with `health`, `auth`, `me` and `sessions`. `sync.rs` and the other route files are planned, and `main.rs` doesn't start a metadata worker yet.
+The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs`, `sync.rs` and `routes/` with `health`, `auth`, `me`, `sessions` and `sync`. The other route files are planned.
 
 | File | Responsibility |
 | --- | --- |
@@ -65,7 +65,7 @@ The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `co
 | `db.rs` | One async function per `api_*` routine. The only file with SQL strings. |
 | `routes/*.rs` | `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals`, `dashboard`. Thin handlers. |
 
-Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`. For now it holds `pool`, `config` and `http`; step 5 adds `sync`. `http` has a 15 second timeout and the user agent `kompu/0.1`.
+Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`. `http` has a 15 second timeout and the user agent `kompu/0.1`.
 
 At startup the backend calls `dotenvy::dotenv()`, which also searches parent directories, so `cargo run` in `backend/` finds the `.env` at the repository root. A missing required variable, an unreachable database (5 second acquire timeout) or a bind error stops the process with a one-line message and exit code 1. `PUBLIC_URL` is stored without a trailing slash. `Config` has a hand-written `Debug` that hides `DATABASE_URL` and `STEAM_API_KEY`. `WEB_DIR` defaults to `../web`, relative to the working directory. The pool has at most 10 connections. Ctrl-C shuts the server down gracefully. `TraceLayer` logs one line per request at the `info` level, so `RUST_LOG=kompu=info,tower_http=info` shows them.
 
@@ -112,24 +112,30 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: same-origin
 ```
 
-## Sync (planned)
+## Sync
 
-Steam has no change feed, so sync compares what Steam reports with what we stored.
+Steam has no change feed, so sync compares what Steam reports with what we stored. The code is `sync.rs`, the Steam calls are in `steam.rs`.
 
-A sync run for one user:
+A sync run for one user (`sync::spawn_run`, then `run_sync` in a background task):
 
 1. Take the user's lock in `SyncHub`. If a run is already active, `POST /api/sync` returns 409 and the client just listens to events.
 2. Read `users.steam_synced_at` as the previous sync time.
-3. Library phase: one `GetOwnedGames` call with `include_appinfo=1` and `include_played_free_games=1`. For each game, call `api_import_owned_game` with the title, hours (`playtime_forever / 60`, one decimal) and `rtime_last_played`. An empty response with no `games` field means the profile or game details are private, and the run fails with a message telling the user to make game details public.
-4. Achievements phase: refresh achievements for games where the entry is new with playtime above 0, or `rtime_last_played` is later than the previous sync time. For each game, fetch `GetSchemaForGame` and `GetPlayerAchievements`, merge them into the snapshot JSON and `CALL api_sync_game_achievements`. Up to 8 games run concurrently. A game without stats is synced with an empty snapshot.
-5. If every game succeeded, call `api_mark_user_synced`. If any game failed for a reason other than "no stats", the previous sync time stays, so the next run retries those games.
-6. Release the lock and send `done`, or `failed` with a message.
+3. Library phase: one `GetOwnedGames` call with `include_appinfo=1` and `include_played_free_games=1`. For each game, call `api_import_owned_game` with the title, hours and `rtime_last_played` (null when it is 0). Hours are `playtime_forever / 60` unrounded, the DB rounds them to one decimal, so a game played for 1 minute starts as `playing`. A game without a name gets the title `App <appid>`. A response without `game_count` means the profile or game details are private, and the run fails with a message telling the user to make game details public.
+4. Achievements phase: refresh achievements where `sync::needs_achievement_refresh` says so. With a previous sync time, that is an entry that is new with playtime above 0, or whose `rtime_last_played` is later than the previous sync time. Without one (the first run, or any run after a failed first run), it is every game with playtime above 0. For each game, fetch `GetSchemaForGame`, and `GetPlayerAchievements` only when the schema has achievements, merge them into the snapshot JSON (`sync::merge_achievements`) and `CALL api_sync_game_achievements`. Up to 8 games run concurrently (`buffer_unordered(8)`). A game without stats is synced with an empty snapshot.
+5. If every game succeeded, call `api_mark_user_synced`. If any game failed for a reason other than "no stats", the previous sync time stays, so the next run retries those games. The failures are logged and the run still ends with `done`, where `achievements_refreshed` counts only the games that succeeded.
+6. Queue the user for the metadata worker, release the lock and then send `done`. A failure in step 1 to 5 sends `failed` with a message instead. The lock is released before the last event, so a client that reacts to `done` with a new `POST /api/sync` doesn't get a 409.
 
-Progress goes into the user's `broadcast` channel as `{phase, done, total}` and `GET /api/sync/events` forwards it as SSE. Progress lives only in memory. If the backend restarts mid-run, the next run picks up the same work because `steam_synced_at` wasn't updated.
+The run itself is a second `tokio::spawn` inside the first one. A panic in it becomes a `JoinError`, so the lock is released and `failed` is sent in every case. `failed` carries the message of the `AppError`, except for internal errors, which become "Sync failed, try again later" with the details in the log.
 
-Runs start in three ways: the first login (the `/sync.html` spinner calls `POST /api/sync`), the "Sync now" button, and `GET /api/me` when the last sync is more than an hour old (the backend starts a run in the background and the page shows a small "syncing" badge).
+`SyncHub` holds, behind one `std::sync::Mutex`, a `broadcast` channel (capacity 64) per user and the set of users with a running run. A channel is created on the first `subscribe` or event and never removed. Progress goes into the channel as `{phase, done, total}`, at the start of each phase, every 10 games and at the end of each phase. `GET /api/sync/events` subscribes first, then reads the running flag for the `state` event, so no event is lost between the two. A client that falls behind skips the progress events it missed. Progress lives only in memory. If the backend restarts mid-run, the next run picks up the same work because `steam_synced_at` wasn't updated.
 
-Game metadata (developer, genres, platforms, release date) comes from the Store `appdetails` endpoint, which allows about 200 requests per 5 minutes per IP. One metadata worker task runs for the whole process. After each sync it receives the games from `api_get_games_missing_metadata` and fetches them one every 1.5 seconds, calling `api_upsert_game`, which sets `games.metadata_synced_at`. A game Steam reports as `success: false` is still marked as synced so it isn't retried forever. The dashboard shows `api_get_metadata_progress` until everything is loaded.
+Runs start in three ways: the first login (the `/sync.html` spinner calls `POST /api/sync`), the "Sync now" button, and `GET /api/me` when `steam_synced_at` is null or more than an hour old (the backend starts a run in the background and the page shows a small "syncing" badge). While a user has never synced successfully, every `GET /api/me` without an active run starts a new one.
+
+Game metadata (developer, genres, platforms, release date) comes from the Store `appdetails` endpoint, which allows about 200 requests per 5 minutes per IP. One metadata worker task (`sync::metadata_worker`) runs for the whole process and reads user IDs from an unbounded `mpsc` queue. Each run that got past the library phase queues its user. The worker reads `api_get_games_missing_metadata` and fetches the games one at a time, waiting 1.5 seconds before each request, then calls `api_upsert_game` with the title from our DB, which sets `games.metadata_synced_at`. On HTTP 429 it waits 60 seconds and retries the same game. A game Steam reports as `success: false` is stored with its title only, so it counts as synced and isn't retried forever. The worker remembers every app ID it has tried in this process, including failed ones, and skips them later, so a broken app isn't retried on every sync until the backend restarts. Several developers are joined with `, `. Release dates are parsed with the formats `%d %b, %Y` and `%b %d, %Y`; anything else (`Q3 2025`, `Coming soon`) is stored only in `release_date_raw`. Platforms map `windows`, `mac` and `linux` to `Windows`, `macOS` and `Linux`. The dashboard shows `api_get_metadata_progress` until everything is loaded.
+
+Steam errors are a `steam::SteamError`: `PrivateLibrary`, `NoStats` (HTTP 400 with "no stats" from `GetPlayerAchievements`), `RateLimited` (HTTP 429) and `Failed`. Every Web API error is built from `err.without_url()`, because the URL contains the API key.
+
+The parsers are tested with JSON fixtures in `backend/fixtures/steam/`. They were written by hand after Steam's response shapes, not saved from real responses.
 
 Images are not stored. The poster URL is built from `steam_app_id` as `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/<appid>/library_600x900.jpg`, with `header.jpg` from the same folder as the fallback. Achievement icon URLs come from `GetSchemaForGame` and are stored in `achievements.icon_url` and `icon_gray_url`.
 

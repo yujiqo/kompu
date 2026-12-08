@@ -2,7 +2,7 @@
 
 Every endpoint of the backend, the DB routine it calls, its input and its output. Paths under `/api` return JSON. Paths under `/auth` redirect. Static files from `web/` are served for everything else.
 
-Status: health (step 3) and auth and sessions (step 4) are built. The rest is planned. Each step that adds an endpoint updates its entry here to match the code.
+Status: health (step 3), auth and sessions (step 4) and sync (step 5) are built. The rest is planned. Each step that adds an endpoint updates its entry here to match the code.
 
 ## Conventions
 
@@ -69,6 +69,8 @@ event: failed     data: {"message": "..."}
 ```
 
 The stream stays open with keep-alive comments. When no run is active it sends `state` with `running: false` and keeps waiting for the next run.
+
+`progress` comes at the start of each phase (`done: 0`), every 10 games and at the end of each phase. A client that falls behind skips the events it missed. `done` also comes when some achievement refreshes failed: `achievements_refreshed` counts only the games that succeeded, and `steam_synced_at` isn't updated, so the next run retries them. `failed.message` is meant for the user, for example the private game details message or "Sync failed, try again later".
 
 ## Library
 

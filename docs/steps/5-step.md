@@ -69,4 +69,42 @@ Release dates come as strings like `"15 Jan, 2025"`, `"Jan 15, 2025"`, `"Q3 2025
 
 ## Handoff
 
-To be filled in by the agent that finishes this step.
+What changed:
+
+- New dependency: `futures-util` 0.3.34 (default features off, `std`). It was already in `Cargo.lock` through sqlx and reqwest, so the lock only gains one line.
+- `steam.rs`: `SteamError` (`PrivateLibrary`, `NoStats`, `RateLimited`, `Failed`) with `From<SteamError> for AppError`, and `get_owned_games`, `get_schema_for_game`, `get_player_achievements`, `get_app_details`. Each one splits into a network part and a pure `parse_*` function, which the tests call. `get_app_details` returns a ready `GameMetadata` (developer, parsed release date, raw date, genres, platforms).
+- `sync.rs`: `SyncEvent`, `SyncHub`, `spawn_run`, `run_sync`, `needs_achievement_refresh`, `merge_achievements` and `metadata_worker`.
+- `db.rs`: `import_owned_game`, `sync_game_achievements`, `mark_user_synced`, `get_games_missing_metadata`, `upsert_game`.
+- `routes/sync.rs`: `POST /api/sync` and `GET /api/sync/events`. `routes/me.rs` starts a run when the last sync is null or more than an hour old and returns the real `syncing`. `main.rs` adds `sync` to `AppState` and spawns the metadata worker.
+- Tests (8 new, 13 in total): every Steam parser with fixtures in `backend/fixtures/steam/` including private library, no stats and `success: false`, release dates, the refresh rule, the merge and the SSE event JSON.
+- `docs/ARCHITECTURE.md` (the "Sync" section is rewritten to match the code) and `docs/API.md` (status line and SSE details).
+
+Differences from the plan and choices the step didn't spell out:
+
+- `futures-util` instead of `futures`, and no `tokio-stream`. The SSE stream is `stream::unfold` over the broadcast receiver.
+- The refresh rule has a third case: without a previous sync time, every game with playtime is refreshed. Without it, a run after a failed first run would refresh nothing, because the entries are no longer new and there is no time to compare with.
+- `SyncHub` also keeps a set of running users next to the channels, both behind one `std::sync::Mutex`. `start` only takes the lock; `sync::spawn_run` takes it and spawns the run.
+- When some achievement refreshes fail, the run still ends with `done` (the library is imported), logs the failures and doesn't set `steam_synced_at`. The step text said "`done`, or `failed`" without saying which one this case is.
+- `GetPlayerAchievements` is skipped when the schema has no achievements. That saves one call for each game without achievements.
+- Hours go to the DB unrounded (`playtime_forever / 60` as `Decimal`), the `NUMERIC(7, 1)` column rounds them. This keeps the step 2 rule that a game played for 1 minute starts as `playing`.
+- A game without a name in `GetOwnedGames` is imported as `App <appid>`, because the DB rejects a blank title and one game shouldn't fail the whole run.
+- Several developers are stored joined with `, `.
+- The worker uses the title from our DB for `api_upsert_game`, not the store's name, so import and metadata don't keep overwriting each other's title.
+- The worker counts failed app IDs as processed too, so a broken app is tried once per process lifetime.
+- `SyncEvent` is `#[serde(untagged)]` with a `name()` method for the SSE event name.
+
+How it was checked: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass. With the server running and a temporary user and session created in psql (and deleted after): `/api/sync/events` sends `state` with `running: false`, `POST /api/sync` without `Origin` is 403, with it 202, and a second POST right after is 409. With a fake Steam ID, Steam answered 400 and the stream got `failed` with that message. `GET /api/me` started a run on its own and returned `syncing: true`. The session token and the API key don't appear in the log.
+
+Not checked yet, needs the owner with a real Steam account (one login, then the curl commands from the acceptance list):
+
+- A full sync: rows in `library_entries`, `backlog` and `playing`, achievements, `steam_synced_at`, and a fast second sync with 0 refreshes.
+- The metadata worker filling `games.metadata_synced_at` without 429 storms.
+- A `dropped` entry staying `dropped` after a sync.
+- The Rust bindings of `Decimal`, JSONB and `TEXT[]` against the real routines. Nothing above reached `api_import_owned_game`, `api_sync_game_achievements` or `api_upsert_game`.
+- TODO: the fixtures were written by hand after Steam's documented shapes, not saved from real responses. `owned_games_empty.json` (`{"response": {"game_count": 0}}`) is a guess at what a public but empty library returns. If a real empty library comes back as `{"response": {}}`, it is reported as private.
+
+For the next steps:
+
+- While a user has never synced successfully, every `GET /api/me` without an active run starts a new run. If Steam keeps failing, a page that calls `/api/me` often would start a run each time. Step 7 should call it once per page load.
+- `POST /api/sync` returns 202 before anything is fetched. Errors such as a private library come only as a `failed` SSE event, so `sync.html` has to listen to `/api/sync/events`, ideally before it POSTs.
+- The step 1 TODO about the connection `TimeZone` is still open.
