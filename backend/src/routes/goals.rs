@@ -43,7 +43,7 @@ pub async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Query(filter): Query<GoalFilter>,
-) -> Result<Json<Vec<db::Goal>>, AppError> {
+) -> Result<Json<Vec<db::goals::Goal>>, AppError> {
     if let Some(status) = &filter.status
         && !GOAL_STATUSES.contains(&status.as_str())
     {
@@ -52,7 +52,7 @@ pub async fn list(
             GOAL_STATUSES.join(", ")
         )));
     }
-    let mut goals = db::get_goals(&state.pool, user.user_id, None).await?;
+    let mut goals = db::goals::get_goals(&state.pool, user.user_id, None).await?;
     if let Some(status) = &filter.status {
         goals.retain(|goal| &goal.status == status);
     }
@@ -63,8 +63,8 @@ pub async fn list_for_entry(
     State(state): State<AppState>,
     user: AuthUser,
     Path(entry_id): Path<i32>,
-) -> Result<Json<Vec<db::Goal>>, AppError> {
-    let goals = db::get_goals(&state.pool, user.user_id, Some(entry_id)).await?;
+) -> Result<Json<Vec<db::goals::Goal>>, AppError> {
+    let goals = db::goals::get_goals(&state.pool, user.user_id, Some(entry_id)).await?;
     Ok(Json(goals))
 }
 
@@ -79,12 +79,12 @@ pub async fn create(
     user: AuthUser,
     Path(entry_id): Path<i32>,
     body: Result<Json<NewGoal>, JsonRejection>,
-) -> Result<(StatusCode, Json<db::Goal>), AppError> {
+) -> Result<(StatusCode, Json<db::goals::Goal>), AppError> {
     let Json(body) = body?;
     let title = validate_goal(&body.goal_type, body.title.as_deref())?;
     let goal_id =
-        db::create_goal(&state.pool, user.user_id, entry_id, &body.goal_type, title).await?;
-    let goal = db::get_goal(&state.pool, user.user_id, goal_id).await?;
+        db::goals::create_goal(&state.pool, user.user_id, entry_id, &body.goal_type, title).await?;
+    let goal = db::goals::get_goal(&state.pool, user.user_id, goal_id).await?;
     Ok((StatusCode::CREATED, Json(goal)))
 }
 
@@ -92,9 +92,9 @@ pub async fn complete(
     State(state): State<AppState>,
     user: AuthUser,
     Path(goal_id): Path<i32>,
-) -> Result<Json<db::Goal>, AppError> {
-    db::complete_goal(&state.pool, user.user_id, goal_id).await?;
-    let goal = db::get_goal(&state.pool, user.user_id, goal_id).await?;
+) -> Result<Json<db::goals::Goal>, AppError> {
+    db::goals::complete_goal(&state.pool, user.user_id, goal_id).await?;
+    let goal = db::goals::get_goal(&state.pool, user.user_id, goal_id).await?;
     Ok(Json(goal))
 }
 
@@ -102,9 +102,9 @@ pub async fn drop(
     State(state): State<AppState>,
     user: AuthUser,
     Path(goal_id): Path<i32>,
-) -> Result<Json<db::Goal>, AppError> {
-    db::drop_goal(&state.pool, user.user_id, goal_id).await?;
-    let goal = db::get_goal(&state.pool, user.user_id, goal_id).await?;
+) -> Result<Json<db::goals::Goal>, AppError> {
+    db::goals::drop_goal(&state.pool, user.user_id, goal_id).await?;
+    let goal = db::goals::get_goal(&state.pool, user.user_id, goal_id).await?;
     Ok(Json(goal))
 }
 

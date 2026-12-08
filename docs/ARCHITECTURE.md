@@ -52,7 +52,7 @@ There are no migration files yet. Changes are edits to `schema.sql` and `api.sql
 
 ## Backend
 
-The crate lives in `backend/` and is named `kompu`. Files: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs`, `sync.rs` and `routes/` with `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals` and `dashboard`.
+The crate lives in `backend/` and is named `kompu`. Files: `main.rs`, `config.rs`, `error.rs`, `auth.rs`, `steam.rs`, `sync.rs`, `routes/` with `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals` and `dashboard`, and `db/` with `users`, `sessions`, `sync`, `library`, `notes`, `goals` and `dashboard`.
 
 | File | Responsibility |
 | --- | --- |
@@ -62,7 +62,7 @@ The crate lives in `backend/` and is named `kompu`. Files: `main.rs`, `config.rs
 | `auth.rs` | OpenID redirect and verification, token generation and hashing, cookies, `AuthUser` extractor, `Origin` check middleware. |
 | `steam.rs` | The only code that calls Steam. Typed responses for `GetPlayerSummaries`, `GetOwnedGames`, `GetSchemaForGame`, `GetPlayerAchievements`, `appdetails`, `GetItems`. |
 | `sync.rs` | `SyncHub`: per-user lock and `tokio::sync::broadcast` progress channel, the sync task, the metadata worker queue. |
-| `db.rs` | One async function per `api_*` routine. The only file with SQL strings. |
+| `db/*.rs` | One async function per `api_*` routine, grouped by area, plus `health` in `db/mod.rs`. The only files with SQL strings. |
 | `routes/*.rs` | `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals`, `dashboard`. Thin handlers. |
 
 Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`. `http` has a 15 second timeout and the user agent `kompu/0.1`.

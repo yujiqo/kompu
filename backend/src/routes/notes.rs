@@ -35,8 +35,8 @@ pub async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(entry_id): Path<i32>,
-) -> Result<Json<Vec<db::Note>>, AppError> {
-    let notes = db::get_play_sessions(&state.pool, user.user_id, entry_id).await?;
+) -> Result<Json<Vec<db::notes::Note>>, AppError> {
+    let notes = db::notes::get_notes(&state.pool, user.user_id, entry_id).await?;
     Ok(Json(notes))
 }
 
@@ -45,11 +45,11 @@ pub async fn create(
     user: AuthUser,
     Path(entry_id): Path<i32>,
     body: Result<Json<NoteBody>, JsonRejection>,
-) -> Result<(StatusCode, Json<db::Note>), AppError> {
+) -> Result<(StatusCode, Json<db::notes::Note>), AppError> {
     let Json(body) = body?;
     let notes = validate_notes(&body.notes)?;
-    let id = db::add_play_session(&state.pool, user.user_id, entry_id, notes).await?;
-    let note = db::get_play_session(&state.pool, user.user_id, id).await?;
+    let id = db::notes::add_note(&state.pool, user.user_id, entry_id, notes).await?;
+    let note = db::notes::get_note(&state.pool, user.user_id, id).await?;
     Ok((StatusCode::CREATED, Json(note)))
 }
 
@@ -58,11 +58,11 @@ pub async fn update(
     user: AuthUser,
     Path(id): Path<i32>,
     body: Result<Json<NoteBody>, JsonRejection>,
-) -> Result<Json<db::Note>, AppError> {
+) -> Result<Json<db::notes::Note>, AppError> {
     let Json(body) = body?;
     let notes = validate_notes(&body.notes)?;
-    db::update_play_session(&state.pool, user.user_id, id, notes).await?;
-    let note = db::get_play_session(&state.pool, user.user_id, id).await?;
+    db::notes::update_note(&state.pool, user.user_id, id, notes).await?;
+    let note = db::notes::get_note(&state.pool, user.user_id, id).await?;
     Ok(Json(note))
 }
 
@@ -71,7 +71,7 @@ pub async fn delete(
     user: AuthUser,
     Path(id): Path<i32>,
 ) -> Result<StatusCode, AppError> {
-    db::delete_play_session(&state.pool, user.user_id, id).await?;
+    db::notes::delete_note(&state.pool, user.user_id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

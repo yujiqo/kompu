@@ -36,6 +36,11 @@ pub struct AppState {
     pub sync: SyncHub,
 }
 
+fn exit(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1);
+}
+
 #[tokio::main]
 async fn main() {
     // before tracing, so RUST_LOG from .env is used. a missing .env is fine,
@@ -46,46 +51,28 @@ async fn main() {
         .with_env_filter(EnvFilter::from_default_env())
         .init();
 
-    let config = match Config::from_env() {
-        Ok(config) => config,
-        Err(err) => {
-            eprintln!("config error: {err}");
-            std::process::exit(1);
-        }
-    };
+    let config = Config::from_env().unwrap_or_else(|err| exit(&format!("config error: {err}")));
 
-    let pool = match PgPoolOptions::new()
+    let pool = PgPoolOptions::new()
         .max_connections(10)
         .acquire_timeout(Duration::from_secs(5))
         .connect(&config.database_url)
         .await
-    {
-        Ok(pool) => pool,
-        Err(err) => {
-            eprintln!("can't connect to the database, is PostgreSQL running? {err}");
-            std::process::exit(1);
-        }
-    };
+        .unwrap_or_else(|err| {
+            exit(&format!(
+                "can't connect to the database, is PostgreSQL running? {err}"
+            ))
+        });
 
-    let listener = match tokio::net::TcpListener::bind(&config.bind_addr).await {
-        Ok(listener) => listener,
-        Err(err) => {
-            eprintln!("can't bind {}: {err}", config.bind_addr);
-            std::process::exit(1);
-        }
-    };
+    let listener = tokio::net::TcpListener::bind(&config.bind_addr)
+        .await
+        .unwrap_or_else(|err| exit(&format!("can't bind {}: {err}", config.bind_addr)));
 
-    let http = match reqwest::Client::builder()
+    let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .user_agent("kompu/0.1")
         .build()
-    {
-        Ok(http) => http,
-        Err(err) => {
-            eprintln!("can't create the http client: {err}");
-            std::process::exit(1);
-        }
-    };
+        .unwrap_or_else(|err| exit(&format!("can't create the http client: {err}")));
 
     let web_dir = config.web_dir.clone();
     let (sync, metadata_queue) = SyncHub::new();

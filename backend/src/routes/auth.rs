@@ -71,7 +71,7 @@ pub async fn callback(
     let result: Result<(String, bool), AppError> = async {
         let profile =
             steam::get_player_summary(&state.http, &state.config.steam_api_key, &steam_id).await?;
-        let user_id = db::upsert_user(
+        let user_id = db::users::upsert_user(
             &state.pool,
             &steam_id,
             &profile.display_name,
@@ -79,8 +79,9 @@ pub async fn callback(
         )
         .await?;
         let token = auth::new_token()?;
-        db::create_session(&state.pool, user_id, &auth::hash_token(&token), user_agent).await?;
-        let user = db::get_user(&state.pool, user_id).await?;
+        db::sessions::create_session(&state.pool, user_id, &auth::hash_token(&token), user_agent)
+            .await?;
+        let user = db::users::get_user(&state.pool, user_id).await?;
         Ok((token, user.steam_synced_at.is_some()))
     }
     .await;
@@ -107,7 +108,7 @@ pub async fn logout(
     user: AuthUser,
     jar: CookieJar,
 ) -> Result<Response, AppError> {
-    db::delete_session(&state.pool, user.user_id, user.session_id).await?;
+    db::sessions::delete_session(&state.pool, user.user_id, user.session_id).await?;
     let jar = jar.add(auth::remove_session_cookie());
     Ok((jar, StatusCode::NO_CONTENT).into_response())
 }

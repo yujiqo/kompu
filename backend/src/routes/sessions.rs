@@ -12,8 +12,8 @@ use crate::error::AppError;
 pub async fn list(
     State(state): State<AppState>,
     user: AuthUser,
-) -> Result<Json<Vec<db::Session>>, AppError> {
-    let sessions = db::get_sessions(&state.pool, user.user_id, user.session_id).await?;
+) -> Result<Json<Vec<db::sessions::Session>>, AppError> {
+    let sessions = db::sessions::get_sessions(&state.pool, user.user_id, user.session_id).await?;
     Ok(Json(sessions))
 }
 
@@ -23,7 +23,7 @@ pub async fn delete_one(
     jar: CookieJar,
     Path(id): Path<i32>,
 ) -> Result<Response, AppError> {
-    db::delete_session(&state.pool, user.user_id, id).await?;
+    db::sessions::delete_session(&state.pool, user.user_id, id).await?;
     if id == user.session_id {
         let jar = jar.add(auth::remove_session_cookie());
         return Ok((jar, StatusCode::NO_CONTENT).into_response());
@@ -36,7 +36,7 @@ pub async fn delete_all(
     user: AuthUser,
     jar: CookieJar,
 ) -> Result<Response, AppError> {
-    db::delete_user_sessions(&state.pool, user.user_id).await?;
+    db::sessions::delete_user_sessions(&state.pool, user.user_id).await?;
     let jar = jar.add(auth::remove_session_cookie());
     Ok((jar, StatusCode::NO_CONTENT).into_response())
 }

@@ -23,7 +23,7 @@ If the plan is wrong or a decision is missing, stop and ask instead of guessing.
 ## Layout
 
 - `db/`: `schema.sql` (tables), `api.sql` (views, triggers, `api_*` routines), `test.sql` (SQL tests), `reset.sh`, `clean.sql`. `practice*.sql` are the owner's SQL practice files, don't touch them.
-- `backend/`: the Rust crate. `main.rs` (startup, router), `config.rs`, `error.rs`, `auth.rs`, `steam.rs`, `sync.rs`, `db.rs`, `routes/` with one file per area.
+- `backend/`: the Rust crate. `main.rs` (startup, router), `config.rs`, `error.rs`, `auth.rs`, `steam.rs`, `sync.rs`, and `src/db/` (SQL calls) and `src/routes/` (handlers), both with one file per area.
 - `web/`: static pages, one JS file per page plus shared `api.js` and `nav.js`. No CSS.
 - `docs/`: see above.
 - `scripts/`: `db-start.sh` and `db-stop.sh` run a local PostgreSQL with its data in `.pgdata/`. `db-backup.sh` dumps the database to `backups/`, and `backup-timer.sh` installs a daily systemd user timer for it.
@@ -33,7 +33,7 @@ If the plan is wrong or a decision is missing, stop and ask instead of guessing.
 - The DB owns invariants and state transitions: constraints, triggers, achievement sync, goal and library status changes, the library import with its auto-status rule, and every aggregation behind the dashboard. The backend owns auth, Steam I/O, sync orchestration, request validation and HTTP concerns. When a new behavior is about what data is valid or how state changes, it goes in `api.sql` with a test in `test.sql`.
 - The backend writes only through `api_*` routines and reads through `api_get_*` functions or `vw_*` views. No inline `INSERT`, `UPDATE` or `DELETE` in Rust.
 - Every user-scoped routine takes `p_user_id` and filters by it, raising `P0002` when nothing matches. In the backend `user_id` only ever comes from the `AuthUser` extractor.
-- Each concern has one home: Steam HTTP calls in `steam.rs`, SQL strings in `db.rs`, SQLSTATE to HTTP mapping in `error.rs`, sync state in `sync.rs`. Handlers extract, validate, call `db::` or `sync::` and return JSON.
+- Each concern has one home: Steam HTTP calls in `steam.rs`, SQL strings in `backend/src/db/`, SQLSTATE to HTTP mapping in `error.rs`, sync state in `sync.rs`. Handlers extract, validate, call `db::` or `sync::` and return JSON.
 - Statuses (`backlog`, `playing`, `beaten`, `completed`, `dropped`) and goal types (`beat`, `complete`, `custom`) are English identifiers in the DB. Translation, when it comes, happens in the UI.
 - The frontend renders user text (notes, goal titles, display names, game titles) with `textContent`, never `innerHTML`. No inline `<script>` or `on*=` attributes: the CSP forbids them.
 - Comments are short, lowercase and explain why, not what: Steam API quirks, non-obvious values, security reasons. Don't comment code that reads clearly on its own. Don't leave commented-out code. In SQL the existing `-- section --` headers stay.

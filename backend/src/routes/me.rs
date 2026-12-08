@@ -12,12 +12,12 @@ use crate::sync;
 #[derive(Serialize)]
 pub struct Me {
     #[serde(flatten)]
-    user: db::User,
+    user: db::users::User,
     syncing: bool,
 }
 
 pub async fn me(State(state): State<AppState>, user: AuthUser) -> Result<Json<Me>, AppError> {
-    let user = db::get_user(&state.pool, user.user_id).await?;
+    let user = db::users::get_user(&state.pool, user.user_id).await?;
     let stale = user
         .steam_synced_at
         .is_none_or(|synced_at| Utc::now() - synced_at > TimeDelta::hours(1));

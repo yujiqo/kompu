@@ -159,7 +159,7 @@ impl FromRequestParts<AppState> for AuthUser {
         let Some(cookie) = jar.get(SESSION_COOKIE) else {
             return Err(AppError::Unauthorized);
         };
-        match db::get_session_user(&state.pool, &hash_token(cookie.value())).await? {
+        match db::sessions::get_session_user(&state.pool, &hash_token(cookie.value())).await? {
             Some((session_id, user_id)) => Ok(AuthUser {
                 user_id,
                 session_id,

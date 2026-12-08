@@ -158,7 +158,7 @@ pub fn spawn_run(state: &AppState, user_id: i32) -> Result<(), AppError> {
 /// returns the number of games and of achievement refreshes that succeeded
 async fn run_sync(state: &AppState, user_id: i32) -> Result<(usize, usize), AppError> {
     let hub = &state.sync;
-    let user = db::get_user(&state.pool, user_id).await?;
+    let user = db::users::get_user(&state.pool, user_id).await?;
     let previous_sync = user.steam_synced_at;
 
     let owned =
@@ -179,7 +179,8 @@ async fn run_sync(state: &AppState, user_id: i32) -> Result<(usize, usize), AppE
         let last_played = unix_time(game.rtime_last_played);
 
         let imported =
-            db::import_owned_game(&state.pool, user_id, app_id, &title, hours, last_played).await?;
+            db::sync::import_owned_game(&state.pool, user_id, app_id, &title, hours, last_played)
+                .await?;
         if needs_achievement_refresh(
             imported.is_new,
             game.playtime_forever,
@@ -223,7 +224,7 @@ async fn run_sync(state: &AppState, user_id: i32) -> Result<(usize, usize), AppE
 
     // after a failed game steam_synced_at stays, so the next run retries it
     if refreshed == refresh_total {
-        db::mark_user_synced(&state.pool, user_id).await?;
+        db::users::mark_user_synced(&state.pool, user_id).await?;
     } else {
         tracing::warn!(
             user_id,
@@ -239,7 +240,7 @@ async fn run_sync(state: &AppState, user_id: i32) -> Result<(usize, usize), AppE
 /// images are not worth failing a run for, so errors are only logged. a game
 /// without paths is asked again on the next run
 async fn refresh_assets(state: &AppState, user_id: i32) {
-    let app_ids = match db::get_games_missing_assets(&state.pool, user_id).await {
+    let app_ids = match db::sync::get_games_missing_assets(&state.pool, user_id).await {
         Ok(app_ids) => app_ids,
         Err(err) => {
             tracing::warn!(user_id, "can't read games missing assets: {err}");
@@ -257,7 +258,9 @@ async fn refresh_assets(state: &AppState, user_id: i32) {
         for item in assets {
             let poster = item.poster_path.as_deref();
             let header = item.header_path.as_deref();
-            if let Err(err) = db::set_game_assets(&state.pool, item.app_id, poster, header).await {
+            if let Err(err) =
+                db::sync::set_game_assets(&state.pool, item.app_id, poster, header).await
+            {
                 tracing::warn!(app_id = item.app_id, "can't store assets: {err}");
             }
         }
@@ -315,7 +318,7 @@ async fn refresh_achievements(
         }
     };
     let snapshot = merge_achievements(schema, player);
-    db::sync_game_achievements(&state.pool, user_id, game_id, &snapshot).await
+    db::sync::sync_game_achievements(&state.pool, user_id, game_id, &snapshot).await
 }
 
 /// the snapshot for api_sync_game_achievements, one item per schema achievement
@@ -348,7 +351,7 @@ pub fn merge_achievements(schema: Vec<SchemaAchievement>, player: Vec<PlayerAchi
 pub async fn metadata_worker(state: AppState, mut queue: mpsc::UnboundedReceiver<i32>) {
     let mut processed = HashSet::new();
     while let Some(user_id) = queue.recv().await {
-        let games = match db::get_games_missing_metadata(&state.pool, user_id).await {
+        let games = match db::sync::get_games_missing_metadata(&state.pool, user_id).await {
             Ok(games) => games,
             Err(err) => {
                 tracing::error!(user_id, "can't read games missing metadata: {err}");
@@ -382,7 +385,9 @@ pub async fn metadata_worker(state: AppState, mut queue: mpsc::UnboundedReceiver
                     continue;
                 }
             };
-            if let Err(err) = db::upsert_game(&state.pool, app_id, &game.title, &metadata).await {
+            if let Err(err) =
+                db::sync::upsert_game(&state.pool, app_id, &game.title, &metadata).await
+            {
                 tracing::warn!(app_id, "can't store metadata: {err}");
             }
         }

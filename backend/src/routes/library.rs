@@ -15,24 +15,23 @@ const ASSET_BASE: &str = "https://shared.cloudflare.steamstatic.com/store_item_a
 #[derive(Serialize)]
 pub struct LibraryEntry {
     #[serde(flatten)]
-    entry: db::LibraryEntry,
+    entry: db::library::LibraryEntry,
     poster_url: Option<String>,
     poster_fallback_url: Option<String>,
 }
 
-impl From<db::LibraryEntry> for LibraryEntry {
-    fn from(entry: db::LibraryEntry) -> Self {
-        let (poster_url, poster_fallback_url) = match entry.steam_app_id {
-            Some(app_id) => {
-                let (poster, fallback) = poster_urls(
+impl From<db::library::LibraryEntry> for LibraryEntry {
+    fn from(entry: db::library::LibraryEntry) -> Self {
+        let (poster_url, poster_fallback_url) = entry
+            .steam_app_id
+            .map(|app_id| {
+                poster_urls(
                     app_id,
                     entry.poster_path.as_deref(),
                     entry.header_path.as_deref(),
-                );
-                (Some(poster), Some(fallback))
-            }
-            None => (None, None),
-        };
+                )
+            })
+            .unzip();
         LibraryEntry {
             entry,
             poster_url,
@@ -82,7 +81,8 @@ pub async fn list(
     if let Some(status) = &filter.status {
         validate_status(status)?;
     }
-    let entries = db::get_library(&state.pool, user.user_id, filter.status.as_deref()).await?;
+    let entries =
+        db::library::get_library(&state.pool, user.user_id, filter.status.as_deref()).await?;
     Ok(Json(entries.into_iter().map(LibraryEntry::from).collect()))
 }
 
@@ -91,7 +91,7 @@ pub async fn get_one(
     user: AuthUser,
     Path(entry_id): Path<i32>,
 ) -> Result<Json<LibraryEntry>, AppError> {
-    let entry = db::get_entry(&state.pool, user.user_id, entry_id).await?;
+    let entry = db::library::get_entry(&state.pool, user.user_id, entry_id).await?;
     Ok(Json(entry.into()))
 }
 
@@ -108,8 +108,8 @@ pub async fn set_status(
 ) -> Result<Json<LibraryEntry>, AppError> {
     let Json(body) = body?;
     validate_status(&body.status)?;
-    db::set_library_status(&state.pool, user.user_id, entry_id, &body.status).await?;
-    let entry = db::get_entry(&state.pool, user.user_id, entry_id).await?;
+    db::library::set_library_status(&state.pool, user.user_id, entry_id, &body.status).await?;
+    let entry = db::library::get_entry(&state.pool, user.user_id, entry_id).await?;
     Ok(Json(entry.into()))
 }
 
@@ -117,8 +117,8 @@ pub async fn achievements(
     State(state): State<AppState>,
     user: AuthUser,
     Path(entry_id): Path<i32>,
-) -> Result<Json<Vec<db::Achievement>>, AppError> {
-    let achievements = db::get_achievements(&state.pool, user.user_id, entry_id).await?;
+) -> Result<Json<Vec<db::library::Achievement>>, AppError> {
+    let achievements = db::library::get_achievements(&state.pool, user.user_id, entry_id).await?;
     Ok(Json(achievements))
 }
 
