@@ -26,6 +26,7 @@ If the plan is wrong or a decision is missing, stop and ask instead of guessing.
 - `backend/`: the Rust crate. `main.rs` (startup, router), `config.rs`, `error.rs`, `auth.rs`, `steam.rs`, `sync.rs`, `db.rs`, `routes/` with one file per area.
 - `web/`: static pages, one JS file per page plus shared `api.js` and `nav.js`, one `style.css`.
 - `docs/`: see above.
+- `scripts/`: `db-start.sh` and `db-stop.sh` run a local PostgreSQL with its data in `.pgdata/`.
 
 ## Rules
 
