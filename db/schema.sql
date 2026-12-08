@@ -8,6 +8,20 @@ CREATE TABLE users (
   CONSTRAINT uq_users_steam_id UNIQUE (steam_id)
 );
 
+CREATE TABLE sessions (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token_hash BYTEA NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now (),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now (),
+  expires_at TIMESTAMPTZ NOT NULL,
+  CONSTRAINT uq_sessions_token_hash UNIQUE (token_hash),
+  CONSTRAINT ck_token_hash_length CHECK (octet_length(token_hash) = 32)
+);
+
+CREATE INDEX idx_sessions_user ON sessions (user_id);
+
 CREATE TABLE games (
   id SERIAL PRIMARY KEY,
   title TEXT NOT NULL,
@@ -86,6 +100,8 @@ CREATE TABLE achievements (
   name TEXT,
   description TEXT,
   hidden BOOLEAN NOT NULL DEFAULT false,
+  icon_url TEXT,
+  icon_gray_url TEXT,
   CONSTRAINT uq_achievement UNIQUE (game_id, api_name)
 );
 
@@ -102,7 +118,8 @@ CREATE TABLE play_sessions (
   id SERIAL PRIMARY KEY,
   entry_id INT NOT NULL REFERENCES library_entries (id) ON DELETE CASCADE,
   notes TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now ()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now (),
+  updated_at TIMESTAMPTZ
 );
 
 CREATE INDEX idx_sessions_entry ON play_sessions (entry_id);
@@ -111,8 +128,19 @@ CREATE TABLE goals (
   id SERIAL PRIMARY KEY,
   user_id INT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   game_id INT NOT NULL REFERENCES games (id) ON DELETE CASCADE,
-  goal_type TEXT NOT NULL CHECK (goal_type IN ('beat', 'complete')),
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'achieved', 'dropped'))
+  goal_type TEXT NOT NULL CHECK (goal_type IN ('beat', 'complete', 'custom')),
+  title TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'achieved', 'dropped')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now (),
+  achieved_at TIMESTAMPTZ,
+  CONSTRAINT ck_custom_goal_has_title CHECK (
+    goal_type <> 'custom'
+    OR NULLIF(BTRIM(title), '') IS NOT NULL
+  ),
+  CONSTRAINT ck_achieved_goal_has_date CHECK (
+    status <> 'achieved'
+    OR achieved_at IS NOT NULL
+  )
 );
 
 CREATE INDEX idx_goals_user ON goals (user_id);

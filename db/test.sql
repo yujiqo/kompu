@@ -72,14 +72,14 @@ END;
 $$;
 
 SELECT api_set_steam_playtime(:user_a_id, :game_id, 12.5);
-SELECT api_add_play_session(:entry_a_id, 'Test note for the library entry') AS note_id \gset
-SELECT api_create_goal(:user_a_id, :game_id, 'complete') AS goal_a_id \gset
+SELECT api_add_play_session(:user_a_id, :entry_a_id, 'Test note for the library entry') AS note_id \gset
+SELECT api_create_goal(:user_a_id, :entry_a_id, 'complete') AS goal_a_id \gset
 
 UPDATE test_ids
 SET goal_a_id = :goal_a_id,
     note_id = :note_id;
 
-SELECT api_set_library_status(:entry_a_id, 'beaten');
+SELECT api_set_library_status(:user_a_id, :entry_a_id, 'beaten');
 DO $$
 BEGIN
     IF (SELECT beaten_at IS NULL FROM library_entries WHERE id = (SELECT entry_a_id FROM test_ids)) THEN
@@ -87,7 +87,7 @@ BEGIN
     END IF;
 END;
 $$;
-SELECT api_set_library_status(:entry_a_id, 'playing');
+SELECT api_set_library_status(:user_a_id, :entry_a_id, 'playing');
 DO $$
 BEGIN
     IF (SELECT beaten_at IS NULL FROM library_entries WHERE id = (SELECT entry_a_id FROM test_ids)) THEN
@@ -98,11 +98,12 @@ $$;
 
 DO $$
 DECLARE
+    v_user_id INTEGER;
     v_entry_id INTEGER;
 BEGIN
-    SELECT entry_a_id INTO v_entry_id FROM test_ids;
+    SELECT user_a_id, entry_a_id INTO v_user_id, v_entry_id FROM test_ids;
     BEGIN
-        PERFORM api_set_library_status(v_entry_id, 'completed');
+        PERFORM api_set_library_status(v_user_id, v_entry_id, 'completed');
         RAISE EXCEPTION 'Expected incomplete completion to be rejected'
             USING ERRCODE = 'P0001';
     EXCEPTION
@@ -174,8 +175,8 @@ BEGIN
 END;
 $$;
 
-SELECT api_create_goal(:user_b_id, :game_id, 'complete') AS goal_b_api_id \gset
-SELECT api_complete_goal(:goal_b_api_id);
+SELECT api_create_goal(:user_b_id, :entry_b_id, 'complete') AS goal_b_api_id \gset
+SELECT api_complete_goal(:user_b_id, :goal_b_api_id);
 UPDATE test_ids SET goal_b_api_id = :goal_b_api_id;
 DO $$
 BEGIN
@@ -240,10 +241,11 @@ SELECT api_upsert_game(
     ARRAY['Windows']
 ) AS beat_game_id \gset
 SELECT api_add_library_entry(:user_a_id, :beat_game_id, 'playing') AS beat_entry_id \gset
-SELECT api_create_goal(:user_a_id, :beat_game_id, 'beat') AS beat_goal_id \gset
-SELECT api_complete_goal(:beat_goal_id);
-SELECT api_create_goal(:user_b_id, :beat_game_id, 'beat') AS drop_goal_id \gset
-SELECT api_drop_goal(:drop_goal_id);
+SELECT api_create_goal(:user_a_id, :beat_entry_id, 'beat') AS beat_goal_id \gset
+SELECT api_complete_goal(:user_a_id, :beat_goal_id);
+SELECT api_add_library_entry(:user_b_id, :beat_game_id, 'playing') AS beat_entry_b_id \gset
+SELECT api_create_goal(:user_b_id, :beat_entry_b_id, 'beat') AS drop_goal_id \gset
+SELECT api_drop_goal(:user_b_id, :drop_goal_id);
 
 UPDATE test_ids
 SET beat_game_id = :beat_game_id,
@@ -287,7 +289,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM api_get_library(v_user_id) WHERE entry_id = v_entry_id) THEN
         RAISE EXCEPTION 'api_get_library omitted the test entry';
     END IF;
-    IF (SELECT COUNT(*) FROM api_get_achievements(v_game_id, v_user_id)) <> 3 THEN
+    IF (SELECT COUNT(*) FROM api_get_achievements(v_user_id, v_entry_id)) <> 3 THEN
         RAISE EXCEPTION 'api_get_achievements returned the wrong number of rows';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM api_get_play_sessions(v_user_id, v_entry_id)) THEN
@@ -311,6 +313,365 @@ BEGIN
 END;
 $$;
 
+---------------
+-- ownership --
+---------------
+DO $$
+DECLARE
+    v_ids test_ids%ROWTYPE;
+    v_goal_id INTEGER;
+BEGIN
+    SELECT * INTO v_ids FROM test_ids;
+    v_goal_id := api_create_goal(v_ids.user_a_id, v_ids.entry_a_id, 'custom', 'Owned by A');
+
+    BEGIN
+        PERFORM api_set_library_status(v_ids.user_b_id, v_ids.entry_a_id, 'dropped');
+        RAISE EXCEPTION 'User B set the status of an entry of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_add_play_session(v_ids.user_b_id, v_ids.entry_a_id, 'Not mine');
+        RAISE EXCEPTION 'User B added a note to an entry of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_update_play_session(v_ids.user_b_id, v_ids.note_id, 'Not mine');
+        RAISE EXCEPTION 'User B edited a note of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_delete_play_session(v_ids.user_b_id, v_ids.note_id);
+        RAISE EXCEPTION 'User B deleted a note of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_create_goal(v_ids.user_b_id, v_ids.entry_a_id, 'beat');
+        RAISE EXCEPTION 'User B created a goal on an entry of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_complete_goal(v_ids.user_b_id, v_goal_id);
+        RAISE EXCEPTION 'User B completed a goal of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_drop_goal(v_ids.user_b_id, v_goal_id);
+        RAISE EXCEPTION 'User B dropped a goal of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+
+    IF (SELECT status FROM goals WHERE id = v_goal_id) <> 'active' THEN
+        RAISE EXCEPTION 'A rejected call still changed the goal of user A';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_achievements(v_ids.user_b_id, v_ids.entry_a_id)) THEN
+        RAISE EXCEPTION 'api_get_achievements returned rows for an entry of another user';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_entry(v_ids.user_b_id, v_ids.entry_a_id)) THEN
+        RAISE EXCEPTION 'api_get_entry returned an entry of another user';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_play_sessions(v_ids.user_b_id, v_ids.entry_a_id)) THEN
+        RAISE EXCEPTION 'api_get_play_sessions returned notes of another user';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_goals(v_ids.user_b_id, v_ids.entry_a_id)) THEN
+        RAISE EXCEPTION 'api_get_goals returned goals of another user';
+    END IF;
+    IF (SELECT COUNT(*) FROM api_get_entry(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
+        RAISE EXCEPTION 'api_get_entry did not return the entry of its owner';
+    END IF;
+END;
+$$;
+
+------------------
+-- custom goals --
+------------------
+DO $$
+DECLARE
+    v_ids test_ids%ROWTYPE;
+    v_goal_id INTEGER;
+    v_status_before TEXT;
+BEGIN
+    SELECT * INTO v_ids FROM test_ids;
+
+    BEGIN
+        PERFORM api_create_goal(v_ids.user_a_id, v_ids.entry_a_id, 'custom');
+        RAISE EXCEPTION 'Expected a custom goal without a title to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_create_goal(v_ids.user_a_id, v_ids.entry_a_id, 'custom', '   ');
+        RAISE EXCEPTION 'Expected a custom goal with a blank title to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN check_violation THEN NULL;
+    END;
+
+    SELECT status INTO v_status_before FROM library_entries WHERE id = v_ids.entry_a_id;
+    v_goal_id := api_create_goal(v_ids.user_a_id, v_ids.entry_a_id, 'custom', '  Find every secret  ');
+    IF (SELECT title FROM goals WHERE id = v_goal_id) <> 'Find every secret' THEN
+        RAISE EXCEPTION 'Custom goal title was not trimmed';
+    END IF;
+
+    PERFORM api_complete_goal(v_ids.user_a_id, v_goal_id);
+    IF (SELECT status FROM goals WHERE id = v_goal_id) <> 'achieved' THEN
+        RAISE EXCEPTION 'Completing a custom goal did not achieve it';
+    END IF;
+    IF (SELECT status FROM library_entries WHERE id = v_ids.entry_a_id) <> v_status_before THEN
+        RAISE EXCEPTION 'Completing a custom goal changed the library status';
+    END IF;
+
+    PERFORM api_create_goal(v_ids.user_a_id, v_ids.entry_a_id, 'beat');
+    PERFORM api_create_goal(v_ids.user_a_id, v_ids.entry_a_id, 'beat');
+    IF (SELECT COUNT(*) FROM goals
+        WHERE user_id = v_ids.user_a_id AND game_id = v_ids.game_id
+          AND goal_type = 'beat' AND status = 'active') <> 2 THEN
+        RAISE EXCEPTION 'Two active goals of the same type on one game were not allowed';
+    END IF;
+
+    IF (SELECT achieved_at IS NULL FROM goals WHERE id = v_ids.beat_goal_id) THEN
+        RAISE EXCEPTION 'api_complete_goal did not set achieved_at';
+    END IF;
+    IF (SELECT achieved_at IS NULL FROM goals WHERE id = v_ids.goal_a_id) THEN
+        RAISE EXCEPTION 'Achievement sync did not set achieved_at';
+    END IF;
+END;
+$$;
+
+-------------------------------------
+-- beat on completed and icon sync --
+-------------------------------------
+SELECT api_upsert_game(
+    990002, 'Kompu SQL Icon Game', 'Test Studio', NULL, NULL, ARRAY[]::TEXT[], ARRAY['Windows']
+) AS icon_game_id \gset
+SELECT api_add_library_entry(:user_a_id, :icon_game_id, 'playing') AS icon_entry_id \gset
+SELECT api_create_goal(:user_a_id, :icon_entry_id, 'complete') AS icon_complete_goal_id \gset
+CALL api_sync_game_achievements(
+    :user_a_id,
+    :icon_game_id,
+    '[
+       {"api_name":"only","name":"Only","unlocked":true,"unlocked_at":"2025-02-01T10:00:00Z",
+        "icon_url":"https://example.test/only.jpg","icon_gray_url":"https://example.test/only_gray.jpg"},
+       {"api_name":"no_icon","unlocked":true,"unlocked_at":"2025-02-02T10:00:00Z"}
+     ]'::JSONB
+);
+SELECT api_create_goal(:user_a_id, :icon_entry_id, 'beat') AS icon_beat_goal_id \gset
+SELECT api_complete_goal(:user_a_id, :icon_beat_goal_id);
+
+DO $$
+DECLARE
+    v_game_id INTEGER := (SELECT id FROM games WHERE steam_app_id = 990002);
+    v_user_id INTEGER := (SELECT user_a_id FROM test_ids);
+BEGIN
+    IF (SELECT status FROM library_entries WHERE user_id = v_user_id AND game_id = v_game_id) <> 'completed' THEN
+        RAISE EXCEPTION 'Completing a beat goal downgraded a completed entry';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM goals
+        WHERE user_id = v_user_id AND game_id = v_game_id
+          AND (status <> 'achieved' OR achieved_at IS NULL)
+    ) THEN
+        RAISE EXCEPTION 'Goals on the icon game were not achieved with achieved_at';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM achievements
+        WHERE game_id = v_game_id AND api_name = 'only'
+          AND icon_url = 'https://example.test/only.jpg'
+          AND icon_gray_url = 'https://example.test/only_gray.jpg'
+    ) THEN
+        RAISE EXCEPTION 'Achievement sync did not store icon URLs';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM achievements
+        WHERE game_id = v_game_id AND api_name = 'no_icon'
+          AND icon_url IS NULL AND icon_gray_url IS NULL
+    ) THEN
+        RAISE EXCEPTION 'Achievement sync did not accept a missing icon';
+    END IF;
+END;
+$$;
+
+----------------
+-- note edits --
+----------------
+SELECT api_add_play_session(:user_a_id, :entry_a_id, 'Note to delete') AS delete_note_id \gset
+SELECT api_update_play_session(:user_a_id, :note_id, '  Edited note  ');
+SELECT api_delete_play_session(:user_a_id, :delete_note_id);
+
+DO $$
+DECLARE
+    v_ids test_ids%ROWTYPE;
+BEGIN
+    SELECT * INTO v_ids FROM test_ids;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM api_get_play_sessions(v_ids.user_a_id, v_ids.entry_a_id)
+        WHERE id = v_ids.note_id AND notes = 'Edited note' AND updated_at IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION 'Editing a note did not store trimmed text and updated_at';
+    END IF;
+    IF (SELECT COUNT(*) FROM api_get_play_sessions(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
+        RAISE EXCEPTION 'Deleting a note did not remove it';
+    END IF;
+
+    BEGIN
+        PERFORM api_update_play_session(v_ids.user_a_id, v_ids.note_id, '   ');
+        RAISE EXCEPTION 'Expected a blank note edit to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN invalid_parameter_value THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_add_play_session(v_ids.user_a_id, v_ids.entry_a_id, NULL);
+        RAISE EXCEPTION 'Expected a null note to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN invalid_parameter_value THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_delete_play_session(v_ids.user_a_id, v_ids.note_id + 1000000);
+        RAISE EXCEPTION 'Expected deleting a missing note to raise' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+END;
+$$;
+
+--------------
+-- sessions --
+--------------
+DO $$
+DECLARE
+    v_ids test_ids%ROWTYPE;
+    v_live INTEGER;
+    v_expired INTEGER;
+    v_idle INTEGER;
+    v_other INTEGER;
+    v_found_session INTEGER;
+    v_found_user INTEGER;
+BEGIN
+    SELECT * INTO v_ids FROM test_ids;
+
+    v_live := api_create_session(v_ids.user_a_id, sha256('token-live'::BYTEA), repeat('x', 400));
+    v_expired := api_create_session(v_ids.user_a_id, sha256('token-expired'::BYTEA), NULL);
+    v_idle := api_create_session(v_ids.user_a_id, sha256('token-idle'::BYTEA), 'Idle browser');
+
+    IF (SELECT length(user_agent) FROM sessions WHERE id = v_live) <> 300 THEN
+        RAISE EXCEPTION 'api_create_session did not truncate user_agent';
+    END IF;
+    IF (SELECT expires_at FROM sessions WHERE id = v_live) <> now() + interval '30 days' THEN
+        RAISE EXCEPTION 'api_create_session did not set a 30 day expiry';
+    END IF;
+
+    UPDATE sessions SET last_seen_at = now() - interval '1 day' WHERE id = v_live;
+    SELECT s.session_id, s.user_id INTO v_found_session, v_found_user
+    FROM api_get_session_user(sha256('token-live'::BYTEA)) s;
+    IF v_found_session IS DISTINCT FROM v_live OR v_found_user IS DISTINCT FROM v_ids.user_a_id THEN
+        RAISE EXCEPTION 'api_get_session_user did not find the live session';
+    END IF;
+    IF (SELECT last_seen_at FROM sessions WHERE id = v_live) <> now() THEN
+        RAISE EXCEPTION 'api_get_session_user did not bump last_seen_at';
+    END IF;
+
+    UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = v_expired;
+    UPDATE sessions SET last_seen_at = now() - interval '8 days' WHERE id = v_idle;
+    IF EXISTS (SELECT 1 FROM api_get_session_user(sha256('token-expired'::BYTEA))) THEN
+        RAISE EXCEPTION 'An expired session was still found';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_session_user(sha256('token-idle'::BYTEA))) THEN
+        RAISE EXCEPTION 'An idle session was still found';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_session_user(sha256('token-unknown'::BYTEA))) THEN
+        RAISE EXCEPTION 'An unknown token was found';
+    END IF;
+    IF (SELECT array_agg(id) FROM api_get_sessions(v_ids.user_a_id, v_live)) <> ARRAY[v_live] THEN
+        RAISE EXCEPTION 'api_get_sessions did not return only the live session';
+    END IF;
+    IF NOT (SELECT is_current FROM api_get_sessions(v_ids.user_a_id, v_live) WHERE id = v_live) THEN
+        RAISE EXCEPTION 'api_get_sessions did not mark the current session';
+    END IF;
+
+    v_other := api_create_session(v_ids.user_a_id, sha256('token-other'::BYTEA), 'Second browser');
+    IF EXISTS (SELECT 1 FROM sessions WHERE id IN (v_expired, v_idle)) THEN
+        RAISE EXCEPTION 'api_create_session did not remove expired sessions';
+    END IF;
+
+    BEGIN
+        PERFORM api_create_session(
+            v_ids.user_a_id, substring(sha256('token-short'::BYTEA) FROM 1 FOR 31), NULL
+        );
+        RAISE EXCEPTION 'Expected a 31 byte token hash to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_delete_session(v_ids.user_b_id, v_live);
+        RAISE EXCEPTION 'User B deleted a session of user A' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+
+    IF api_delete_session(v_ids.user_a_id, v_live) <> v_live THEN
+        RAISE EXCEPTION 'api_delete_session did not return the deleted ID';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_session_user(sha256('token-live'::BYTEA))) THEN
+        RAISE EXCEPTION 'A deleted session was still found';
+    END IF;
+
+    PERFORM api_create_session(v_ids.user_b_id, sha256('token-b'::BYTEA), NULL);
+    IF api_delete_user_sessions(v_ids.user_a_id) <> 1 THEN
+        RAISE EXCEPTION 'api_delete_user_sessions did not delete the remaining session';
+    END IF;
+    IF EXISTS (SELECT 1 FROM sessions WHERE user_id = v_ids.user_a_id) THEN
+        RAISE EXCEPTION 'api_delete_user_sessions left sessions behind';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = v_ids.user_b_id) THEN
+        RAISE EXCEPTION 'api_delete_user_sessions deleted sessions of another user';
+    END IF;
+END;
+$$;
+
+--------------------
+-- goals by month --
+--------------------
+DO $$
+DECLARE
+    v_user_id INTEGER;
+    v_entry_id INTEGER;
+    v_goal_ids INTEGER[] := ARRAY[]::INTEGER[];
+    v_result TEXT;
+BEGIN
+    v_user_id := api_upsert_user('76561198000000003', 'Database Test C', NULL);
+    v_entry_id := api_add_library_entry(v_user_id, (SELECT game_id FROM test_ids), 'playing');
+
+    FOR i IN 1..5 LOOP
+        v_goal_ids := v_goal_ids || api_create_goal(v_user_id, v_entry_id, 'custom', 'Goal ' || i);
+    END LOOP;
+    FOR i IN 1..3 LOOP
+        PERFORM api_complete_goal(v_user_id, v_goal_ids[i]);
+    END LOOP;
+    PERFORM api_drop_goal(v_user_id, v_goal_ids[4]);
+
+    UPDATE goals SET achieved_at = '2026-01-05 12:00:00+00' WHERE id = v_goal_ids[1];
+    UPDATE goals SET achieved_at = '2026-01-20 12:00:00+00' WHERE id = v_goal_ids[2];
+    UPDATE goals SET achieved_at = '2026-03-10 12:00:00+00' WHERE id = v_goal_ids[3];
+
+    SELECT string_agg(month || '=' || achieved, ',' ORDER BY month) INTO v_result
+    FROM api_get_goals_achieved_by_month(v_user_id);
+    IF v_result IS DISTINCT FROM '2026-01=2,2026-03=1' THEN
+        RAISE EXCEPTION 'api_get_goals_achieved_by_month returned %', v_result;
+    END IF;
+
+    IF (SELECT array_agg(goal_id) FROM api_get_goals(v_user_id, v_entry_id))
+       <> (SELECT array_agg(x ORDER BY x DESC) FROM unnest(v_goal_ids) AS x) THEN
+        RAISE EXCEPTION 'api_get_goals is not ordered newest first';
+    END IF;
+END;
+$$;
+
 ------------------
 -- index checks --
 ------------------
@@ -322,12 +683,14 @@ DECLARE
         'idx_sessions_entry',
         'idx_goals_user',
         'idx_goals_game',
+        'idx_sessions_user',
         'uq_users_steam_id',
         'uq_games_steam_app_id',
         'uq_genre_name',
         'uq_platform_name',
         'uq_entry',
-        'uq_achievement'
+        'uq_achievement',
+        'uq_sessions_token_hash'
     ];
     v_index TEXT;
 BEGIN

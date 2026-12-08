@@ -27,6 +27,7 @@ SELECT
     le.id AS entry_id,
     le.user_id,
     le.game_id,
+    gc.steam_app_id,
     gc.title AS game_title,
     gc.developer,
     gc.release_date,
@@ -59,10 +60,15 @@ CREATE VIEW vw_goal_progress AS
 SELECT
     gl.id AS goal_id,
     gl.user_id,
+    le.id AS entry_id,
     gl.game_id,
+    g.steam_app_id,
     g.title AS game_title,
     gl.goal_type,
+    gl.title,
     gl.status,
+    gl.created_at,
+    gl.achieved_at,
     le.status AS library_status,
     le.hours_played,
     ap.achievements_total,
@@ -374,6 +380,7 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_set_library_status(
+    p_user_id INTEGER,
     p_entry_id INTEGER,
     p_status TEXT
 )
@@ -385,11 +392,11 @@ DECLARE
 BEGIN
     UPDATE library_entries
     SET status = p_status
-    WHERE id = p_entry_id
+    WHERE id = p_entry_id AND user_id = p_user_id
     RETURNING id INTO v_entry_id;
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Library entry % does not exist', p_entry_id
+        RAISE EXCEPTION 'Library entry % not found', p_entry_id
             USING ERRCODE = 'P0002';
     END IF;
 
@@ -487,18 +494,24 @@ BEGIN
         v_unlocked := COALESCE((v_item->>'unlocked')::BOOLEAN, false);
         v_unlocked_at := NULLIF(v_item->>'unlocked_at', '')::TIMESTAMPTZ;
 
-        INSERT INTO achievements AS a (game_id, api_name, name, description, hidden)
+        INSERT INTO achievements AS a (
+            game_id, api_name, name, description, hidden, icon_url, icon_gray_url
+        )
         VALUES (
             p_game_id,
             v_api_name,
             NULLIF(v_item->>'name', ''),
             NULLIF(v_item->>'description', ''),
-            COALESCE((v_item->>'hidden')::BOOLEAN, false)
+            COALESCE((v_item->>'hidden')::BOOLEAN, false),
+            NULLIF(v_item->>'icon_url', ''),
+            NULLIF(v_item->>'icon_gray_url', '')
         )
         ON CONFLICT (game_id, api_name) DO UPDATE
            SET name = EXCLUDED.name,
                description = EXCLUDED.description,
-               hidden = EXCLUDED.hidden
+               hidden = EXCLUDED.hidden,
+               icon_url = EXCLUDED.icon_url,
+               icon_gray_url = EXCLUDED.icon_gray_url
         RETURNING a.id INTO v_achievement_id;
 
         IF v_unlocked THEN
@@ -548,7 +561,7 @@ BEGIN
       );
 
     UPDATE goals gl
-    SET status = 'achieved'
+    SET status = 'achieved', achieved_at = now()
     WHERE gl.game_id = p_game_id
       AND gl.goal_type = 'complete'
       AND gl.status = 'active'
@@ -567,6 +580,7 @@ $$;
 -----------------------
 
 CREATE OR REPLACE FUNCTION api_add_play_session(
+    p_user_id INTEGER,
     p_entry_id INTEGER,
     p_notes TEXT
 )
@@ -576,13 +590,76 @@ AS $$
 DECLARE
     v_session_id INTEGER;
 BEGIN
-    IF p_notes IS NULL THEN
-        RAISE EXCEPTION 'notes must not be null' USING ERRCODE = '22023';
+    IF NULLIF(BTRIM(p_notes), '') IS NULL THEN
+        RAISE EXCEPTION 'notes must not be empty' USING ERRCODE = '22023';
+    END IF;
+
+    PERFORM 1 FROM library_entries
+    WHERE id = p_entry_id AND user_id = p_user_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Library entry % not found', p_entry_id
+            USING ERRCODE = 'P0002';
     END IF;
 
     INSERT INTO play_sessions (entry_id, notes)
-    VALUES (p_entry_id, p_notes)
+    VALUES (p_entry_id, BTRIM(p_notes))
     RETURNING id INTO v_session_id;
+
+    RETURN v_session_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_update_play_session(
+    p_user_id INTEGER,
+    p_session_id INTEGER,
+    p_notes TEXT
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_session_id INTEGER;
+BEGIN
+    IF NULLIF(BTRIM(p_notes), '') IS NULL THEN
+        RAISE EXCEPTION 'notes must not be empty' USING ERRCODE = '22023';
+    END IF;
+
+    UPDATE play_sessions ps
+    SET notes = BTRIM(p_notes), updated_at = now()
+    FROM library_entries le
+    WHERE ps.id = p_session_id
+      AND le.id = ps.entry_id
+      AND le.user_id = p_user_id
+    RETURNING ps.id INTO v_session_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Note % not found', p_session_id USING ERRCODE = 'P0002';
+    END IF;
+
+    RETURN v_session_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_delete_play_session(
+    p_user_id INTEGER,
+    p_session_id INTEGER
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_session_id INTEGER;
+BEGIN
+    DELETE FROM play_sessions ps
+    USING library_entries le
+    WHERE ps.id = p_session_id
+      AND le.id = ps.entry_id
+      AND le.user_id = p_user_id
+    RETURNING ps.id INTO v_session_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Note % not found', p_session_id USING ERRCODE = 'P0002';
+    END IF;
 
     RETURN v_session_id;
 END;
@@ -590,24 +667,38 @@ $$;
 
 CREATE OR REPLACE FUNCTION api_create_goal(
     p_user_id INTEGER,
-    p_game_id INTEGER,
-    p_goal_type TEXT
+    p_entry_id INTEGER,
+    p_goal_type TEXT,
+    p_title TEXT DEFAULT NULL
 )
 RETURNS INTEGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
+    v_game_id INTEGER;
     v_goal_id INTEGER;
 BEGIN
-    INSERT INTO goals (user_id, game_id, goal_type)
-    VALUES (p_user_id, p_game_id, p_goal_type)
+    SELECT game_id INTO v_game_id
+    FROM library_entries
+    WHERE id = p_entry_id AND user_id = p_user_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Library entry % not found', p_entry_id
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    INSERT INTO goals (user_id, game_id, goal_type, title)
+    VALUES (p_user_id, v_game_id, p_goal_type, NULLIF(BTRIM(p_title), ''))
     RETURNING id INTO v_goal_id;
 
     RETURN v_goal_id;
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION api_complete_goal(p_goal_id INTEGER)
+CREATE OR REPLACE FUNCTION api_complete_goal(
+    p_user_id INTEGER,
+    p_goal_id INTEGER
+)
 RETURNS INTEGER
 LANGUAGE plpgsql
 AS $$
@@ -616,34 +707,44 @@ DECLARE
 BEGIN
     SELECT * INTO v_goal
     FROM goals
-    WHERE id = p_goal_id
+    WHERE id = p_goal_id AND user_id = p_user_id
     FOR UPDATE;
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Goal % does not exist', p_goal_id USING ERRCODE = 'P0002';
+        RAISE EXCEPTION 'Goal % not found', p_goal_id USING ERRCODE = 'P0002';
     END IF;
     IF v_goal.status <> 'active' THEN
         RAISE EXCEPTION 'Goal % is not active', p_goal_id USING ERRCODE = '23514';
     END IF;
 
-    UPDATE library_entries
-    SET status = CASE v_goal.goal_type
-        WHEN 'beat' THEN 'beaten'
-        WHEN 'complete' THEN 'completed'
-    END
-    WHERE user_id = v_goal.user_id AND game_id = v_goal.game_id;
+    IF v_goal.goal_type <> 'custom' THEN
+        -- beating a game never downgrades a completed entry
+        UPDATE library_entries
+        SET status = CASE
+            WHEN v_goal.goal_type = 'complete' THEN 'completed'
+            WHEN status = 'completed' THEN 'completed'
+            ELSE 'beaten'
+        END
+        WHERE user_id = v_goal.user_id AND game_id = v_goal.game_id;
 
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'Goal % has no matching library entry', p_goal_id
-            USING ERRCODE = '23514';
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Goal % has no matching library entry', p_goal_id
+                USING ERRCODE = '23514';
+        END IF;
     END IF;
 
-    UPDATE goals SET status = 'achieved' WHERE id = p_goal_id;
+    UPDATE goals
+    SET status = 'achieved', achieved_at = now()
+    WHERE id = p_goal_id;
+
     RETURN p_goal_id;
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION api_drop_goal(p_goal_id INTEGER)
+CREATE OR REPLACE FUNCTION api_drop_goal(
+    p_user_id INTEGER,
+    p_goal_id INTEGER
+)
 RETURNS INTEGER
 LANGUAGE plpgsql
 AS $$
@@ -653,15 +754,126 @@ BEGIN
     UPDATE goals
     SET status = 'dropped'
     WHERE id = p_goal_id
+      AND user_id = p_user_id
       AND status = 'active'
     RETURNING id INTO v_goal_id;
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Active goal % does not exist', p_goal_id
+        RAISE EXCEPTION 'Active goal % not found', p_goal_id
             USING ERRCODE = 'P0002';
     END IF;
 
     RETURN v_goal_id;
+END;
+$$;
+
+--------------
+-- sessions --
+--------------
+
+CREATE OR REPLACE FUNCTION api_create_session(
+    p_user_id INTEGER,
+    p_token_hash BYTEA,
+    p_user_agent TEXT
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_session_id INTEGER;
+BEGIN
+    PERFORM 1 FROM users WHERE id = p_user_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'User % not found', p_user_id USING ERRCODE = 'P0002';
+    END IF;
+
+    DELETE FROM sessions
+    WHERE user_id = p_user_id
+      AND (expires_at <= now() OR last_seen_at <= now() - interval '7 days');
+
+    INSERT INTO sessions (user_id, token_hash, user_agent, expires_at)
+    VALUES (p_user_id, p_token_hash, left(p_user_agent, 300), now() + interval '30 days')
+    RETURNING id INTO v_session_id;
+
+    RETURN v_session_id;
+END;
+$$;
+
+-- not STABLE: every lookup bumps last_seen_at
+CREATE OR REPLACE FUNCTION api_get_session_user(p_token_hash BYTEA)
+RETURNS TABLE (session_id INTEGER, user_id INTEGER)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RETURN QUERY
+    WITH touched AS (
+        UPDATE sessions s
+        SET last_seen_at = now()
+        WHERE s.token_hash = p_token_hash
+          AND s.expires_at > now()
+          AND s.last_seen_at > now() - interval '7 days'
+        RETURNING s.id, s.user_id
+    )
+    SELECT t.id, t.user_id FROM touched t;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_get_sessions(
+    p_user_id INTEGER,
+    p_current_session_id INTEGER
+)
+RETURNS TABLE (
+    id INTEGER,
+    user_agent TEXT,
+    created_at TIMESTAMPTZ,
+    last_seen_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
+    is_current BOOLEAN
+)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT s.id, s.user_agent, s.created_at, s.last_seen_at, s.expires_at,
+           s.id IS NOT DISTINCT FROM p_current_session_id
+    FROM sessions s
+    WHERE s.user_id = p_user_id
+      AND s.expires_at > now()
+      AND s.last_seen_at > now() - interval '7 days'
+    ORDER BY s.last_seen_at DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION api_delete_session(
+    p_user_id INTEGER,
+    p_session_id INTEGER
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_session_id INTEGER;
+BEGIN
+    DELETE FROM sessions
+    WHERE id = p_session_id AND user_id = p_user_id
+    RETURNING id INTO v_session_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Session % not found', p_session_id USING ERRCODE = 'P0002';
+    END IF;
+
+    RETURN v_session_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_delete_user_sessions(p_user_id INTEGER)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_count INTEGER;
+BEGIN
+    DELETE FROM sessions WHERE user_id = p_user_id;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    RETURN v_count;
 END;
 $$;
 
@@ -701,7 +913,10 @@ AS $$
     SELECT p.id, p.name FROM platforms p ORDER BY p.name;
 $$;
 
-CREATE OR REPLACE FUNCTION api_get_library(p_user_id INTEGER)
+CREATE OR REPLACE FUNCTION api_get_library(
+    p_user_id INTEGER,
+    p_status TEXT DEFAULT NULL
+)
 RETURNS SETOF vw_library_entries
 LANGUAGE sql
 STABLE
@@ -709,6 +924,7 @@ AS $$
     SELECT *
     FROM vw_library_entries
     WHERE user_id = p_user_id
+      AND (p_status IS NULL OR status = p_status)
     ORDER BY CASE status
         WHEN 'playing' THEN 0
         WHEN 'backlog' THEN 1
@@ -718,9 +934,22 @@ AS $$
     END, created_at DESC;
 $$;
 
+CREATE OR REPLACE FUNCTION api_get_entry(
+    p_user_id INTEGER,
+    p_entry_id INTEGER
+)
+RETURNS SETOF vw_library_entries
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT *
+    FROM vw_library_entries
+    WHERE user_id = p_user_id AND entry_id = p_entry_id;
+$$;
+
 CREATE OR REPLACE FUNCTION api_get_achievements(
-    p_game_id INTEGER,
-    p_user_id INTEGER DEFAULT NULL
+    p_user_id INTEGER,
+    p_entry_id INTEGER
 )
 RETURNS TABLE (
     achievement_id INTEGER,
@@ -729,6 +958,8 @@ RETURNS TABLE (
     name TEXT,
     description TEXT,
     hidden BOOLEAN,
+    icon_url TEXT,
+    icon_gray_url TEXT,
     unlocked BOOLEAN,
     unlocked_at TIMESTAMPTZ
 )
@@ -742,11 +973,14 @@ AS $$
         a.name,
         a.description,
         a.hidden,
+        a.icon_url,
+        a.icon_gray_url,
         ua.achievement_id IS NOT NULL,
         ua.unlocked_at
-    FROM achievements a
-    LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = p_user_id
-    WHERE a.game_id = p_game_id
+    FROM library_entries le
+    JOIN achievements a ON a.game_id = le.game_id
+    LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = le.user_id
+    WHERE le.id = p_entry_id AND le.user_id = p_user_id
     ORDER BY a.id;
 $$;
 
@@ -760,12 +994,13 @@ RETURNS TABLE (
     game_id INTEGER,
     game_title TEXT,
     notes TEXT,
-    created_at TIMESTAMPTZ
+    created_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ
 )
 LANGUAGE sql
 STABLE
 AS $$
-    SELECT ps.id, ps.entry_id, le.game_id, g.title, ps.notes, ps.created_at
+    SELECT ps.id, ps.entry_id, le.game_id, g.title, ps.notes, ps.created_at, ps.updated_at
     FROM play_sessions ps
     JOIN library_entries le ON le.id = ps.entry_id
     JOIN games g ON g.id = le.game_id
@@ -773,7 +1008,10 @@ AS $$
     ORDER BY ps.created_at DESC, ps.id DESC;
 $$;
 
-CREATE OR REPLACE FUNCTION api_get_goals(p_user_id INTEGER)
+CREATE OR REPLACE FUNCTION api_get_goals(
+    p_user_id INTEGER,
+    p_entry_id INTEGER DEFAULT NULL
+)
 RETURNS SETOF vw_goal_progress
 LANGUAGE sql
 STABLE
@@ -781,7 +1019,20 @@ AS $$
     SELECT *
     FROM vw_goal_progress
     WHERE user_id = p_user_id
-    ORDER BY goal_id DESC;
+      AND (p_entry_id IS NULL OR entry_id = p_entry_id)
+    ORDER BY created_at DESC, goal_id DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION api_get_goals_achieved_by_month(p_user_id INTEGER)
+RETURNS TABLE (month TEXT, achieved BIGINT)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT to_char(date_trunc('month', gl.achieved_at), 'YYYY-MM'), COUNT(*)::BIGINT
+    FROM goals gl
+    WHERE gl.user_id = p_user_id AND gl.status = 'achieved'
+    GROUP BY 1
+    ORDER BY 1;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_dashboard(p_user_id INTEGER)

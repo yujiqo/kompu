@@ -128,4 +128,24 @@ The 7 and 30 day limits appear in more than one routine. Keep them as literals i
 
 ## Handoff
 
-To be filled in by the agent that finishes this step.
+What changed:
+
+- `db/schema.sql`: new `sessions` table with `idx_sessions_user`. The 7 and 30 day limits are explained in `docs/DATABASE.md` instead of a `COMMENT ON TABLE sessions`, on the owner's request, to keep one copy. `goals` has `custom`, `title`, `created_at`, `achieved_at` and the two new checks. `play_sessions.updated_at`, `achievements.icon_url` and `icon_gray_url`.
+- `db/api.sql`: every routine from tasks 7 to 25 as listed, plus a new `-- sessions --` section. `vw_library_entries` has `steam_app_id`, `vw_goal_progress` has `entry_id`, `steam_app_id`, `title`, `created_at`, `achieved_at`.
+- `db/test.sql`: old calls use the new signatures, and new sections cover ownership, custom goals, beat on a completed entry, icon sync, note edits, sessions and goals by month. `idx_sessions_user` and `uq_sessions_token_hash` are in the index check.
+- `docs/DATABASE.md`: twelve tables, new key rules, an ownership section, and the new routine tables. `docs/API.md` already matched, so it is unchanged.
+
+Small choices the step didn't spell out:
+
+- `api_add_play_session` and `api_update_play_session` check for blank notes before ownership, so blank notes on someone else's entry give `22023`, not `P0002`. Neither reveals whether the row exists.
+- `api_create_session` raises `P0002` when the user doesn't exist, instead of a foreign key error.
+- `api_get_sessions` uses `IS NOT DISTINCT FROM` for `is_current`, so a null current session ID gives `false` instead of null.
+- `api_complete_goal` on a `custom` goal doesn't look at the library entry at all.
+- `api_get_achievements` still returns `game_id` as its second column.
+- The existing test that drops a goal for user B on the beat test game now adds a library entry for user B first, because `api_create_goal` takes an entry.
+
+For the next steps:
+
+- `api_get_goals_achieved_by_month` groups `achieved_at` by month in the connection's `TimeZone`. TODO: decide whether the backend sets `TimeZone` to UTC on its connections; the server default applies otherwise.
+- `api_sync_game_achievements` reads `icon_url` and `icon_gray_url` from each JSON item. Step 5 has to map Steam's schema fields (`icon` and `icongray`) to these keys. TODO: check whether Steam returns full URLs there.
+- `api_set_steam_playtime` is still here. Step 2 removes it.

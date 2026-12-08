@@ -68,21 +68,22 @@ such as `postgres`. It removes the configured application database and role.
 
 ## Schema
 
-The schema has eleven tables:
+The schema has twelve tables:
 
-| Table               | Purpose                                                                             |
-| ------------------- | ----------------------------------------------------------------------------------- |
-| `users`             | Steam users, profile details, and the last Steam sync time.                         |
-| `games`             | Game catalogue, including parsed and raw Steam release-date values.                 |
-| `genres`            | Genre reference data.                                                               |
-| `platforms`         | Supported-platform reference data; initially Windows, macOS, and Linux.             |
-| `game_genres`       | Many-to-many relationship between games and genres.                                 |
-| `game_platforms`    | Many-to-many relationship between games and supported platforms.                    |
-| `library_entries`   | One entry per user and game, including status and cached Steam playtime.            |
-| `achievements`      | Achievement metadata for a game, identified by its Steam API name.                  |
-| `user_achievements` | Achievements unlocked by each user, with the unlock timestamp.                      |
-| `play_sessions`     | User-authored notes attached to a library entry; these are not timed sessions.      |
-| `goals`             | A user's `beat` or `complete` goal for a game, with active/achieved/dropped status. |
+| Table               | Purpose                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `users`             | Steam users, profile details, and the last Steam sync time.                                       |
+| `sessions`          | Login sessions: the SHA-256 of the cookie token, user agent, last use, and expiry.                |
+| `games`             | Game catalogue, including parsed and raw Steam release-date values.                               |
+| `genres`            | Genre reference data.                                                                             |
+| `platforms`         | Supported-platform reference data; initially Windows, macOS, and Linux.                           |
+| `game_genres`       | Many-to-many relationship between games and genres.                                               |
+| `game_platforms`    | Many-to-many relationship between games and supported platforms.                                  |
+| `library_entries`   | One entry per user and game, including status and cached Steam playtime.                          |
+| `achievements`      | Achievement metadata for a game, identified by its Steam API name, with icon URLs.                |
+| `user_achievements` | Achievements unlocked by each user, with the unlock timestamp.                                    |
+| `play_sessions`     | User-authored notes attached to a library entry; these are not timed sessions.                    |
+| `goals`             | A user's `beat`, `complete`, or `custom` goal for a game, with active/achieved/dropped status.    |
 
 ### Key rules
 
@@ -102,7 +103,18 @@ The schema has eleven tables:
 - `release_date` is the parsed date, when available. `release_date_raw` preserves
   Steam's original text, including values that do not represent a specific date.
 - A row in `user_achievements` represents an unlock. `unlocked_at` is required.
-- Deleting a user or game cascades to its dependent library, goal, and
+- Goal types are `beat`, `complete`, and `custom`. A `custom` goal needs a
+  non-blank `title` (`ck_custom_goal_has_title`). An `achieved` goal needs
+  `achieved_at` (`ck_achieved_goal_has_date`). A user can have any number of
+  goals per game, including several active goals of the same type.
+- `play_sessions.updated_at` is null until the note is edited for the first time.
+- `sessions.token_hash` is exactly 32 bytes (a SHA-256 digest) and unique. The
+  raw token is never stored, so a leaked database can't be used to log in. A
+  session ends 7 days after `last_seen_at` or at `expires_at`, which is set to
+  30 days after creation. These limits are repeated as literals in
+  `api_create_session`, `api_get_session_user` and `api_get_sessions`, so a
+  change has to touch all three.
+- Deleting a user or game cascades to its dependent library, goal, session, and
   achievement data.
 
 ### Indexes
@@ -114,52 +126,79 @@ also defines these explicit indexes:
 - `idx_ua_achievement`: look up users who unlocked an achievement.
 - `idx_sessions_entry`: look up notes attached to a library entry.
 - `idx_goals_user` and `idx_goals_game`: look up goals by user or game.
+- `idx_sessions_user`: look up a user's login sessions.
 
 Separate indexes on `library_entries.user_id` and `achievements.game_id` are
 unnecessary because the unique indexes on `(user_id, game_id)` and
-`(game_id, api_name)` already start with those columns.
+`(game_id, api_name)` already start with those columns. Session lookup by token
+uses the index of `uq_sessions_token_hash`.
 
 ## Database API
 
 The views and callable routines are defined in `api.sql`.
 
+### Ownership
+
+Every user-scoped routine takes `p_user_id` and only reads or changes that
+user's rows. When a write routine finds no matching row, it raises `P0002`
+with the same message whether the row is missing or belongs to another user,
+for example `Library entry 5 not found`. Read routines return no rows instead.
+
 ### Views
 
 - `vw_game_catalog`: game metadata with genre and platform arrays.
-- `vw_library_entries`: library entries joined with game details.
+- `vw_library_entries`: library entries joined with game details, including
+  `steam_app_id`.
 - `vw_achievement_progress`: total and unlocked achievements per user and
   game, with the achievement percentage.
-- `vw_goal_progress`: goals joined with library and achievement progress.
+- `vw_goal_progress`: goals with their `entry_id`, `steam_app_id`, `title`,
+  `created_at`, and `achieved_at`, joined with library and achievement progress.
 - `vw_hours_by_genre`: game counts and cached Steam hours grouped by genre.
 - `vw_user_dashboard`: library counts, cached hours, and achievement totals
   per user.
 
 ### Write routines
 
-| Routine                                                      | Purpose                                                                                                                       |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `api_upsert_user(steam_id, display_name, avatar_url)`        | Creates or refreshes a Steam user and returns the user ID.                                                                    |
-| `api_upsert_genres(names[])`                                 | Inserts missing genres and returns their IDs and names.                                                                       |
-| `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, then replaces its genre and platform links from the supplied arrays. Returns the game ID. |
-| `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID.                                                |
-| `api_set_library_status(entry_id, status)`                   | Changes a library status. The completion trigger validates `completed`.                                                       |
-| `api_set_steam_playtime(user_id, game_id, hours)`            | Updates cached playtime and the user's Steam sync timestamp.                                                                  |
-| `api_sync_game_achievements(user_id, game_id, achievements)` | Synchronizes the full achievement snapshot, unlocks, library completion status, and active completion goals.                  |
-| `api_add_play_session(entry_id, notes)`                      | Adds a note to a library entry and returns its ID.                                                                            |
-| `api_create_goal(user_id, game_id, goal_type)`               | Creates a `beat` or `complete` goal and returns its ID.                                                                       |
-| `api_complete_goal(goal_id)`                                 | Achieves an active goal and updates its library entry. A `complete` goal requires 100% of the game's achievements.            |
-| `api_drop_goal(goal_id)`                                     | Marks an active goal as dropped.                                                                                              |
+| Routine                                                      | Purpose                                                                                                                                                   |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api_upsert_user(steam_id, display_name, avatar_url)`        | Creates or refreshes a Steam user and returns the user ID.                                                                                                |
+| `api_upsert_genres(names[])`                                 | Inserts missing genres and returns their IDs and names.                                                                                                   |
+| `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, then replaces its genre and platform links from the supplied arrays. Returns the game ID.                             |
+| `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID.                                                                            |
+| `api_set_library_status(user_id, entry_id, status)`          | Changes a library status. The completion trigger validates `completed`.                                                                                   |
+| `api_set_steam_playtime(user_id, game_id, hours)`            | Updates cached playtime and the user's Steam sync timestamp.                                                                                              |
+| `api_sync_game_achievements(user_id, game_id, achievements)` | Synchronizes the full achievement snapshot, unlocks, icon URLs, library completion status, and active `complete` goals.                                   |
+| `api_add_play_session(user_id, entry_id, notes)`             | Adds a note to the user's entry and returns its ID. Rejects null or blank notes with `22023` and stores the trimmed text.                                  |
+| `api_update_play_session(user_id, note_id, notes)`           | Replaces a note's text and sets `updated_at`. Same validation as adding.                                                                                  |
+| `api_delete_play_session(user_id, note_id)`                  | Deletes a note and returns its ID.                                                                                                                        |
+| `api_create_goal(user_id, entry_id, goal_type, title)`       | Creates a goal on the user's entry and returns its ID. `title` is optional and trimmed; a `custom` goal without one fails with `23514`.                   |
+| `api_complete_goal(user_id, goal_id)`                        | Achieves an active goal and sets `achieved_at`. `beat` sets the entry to `beaten` unless it is `completed`, `complete` sets `completed`, `custom` leaves it. |
+| `api_drop_goal(user_id, goal_id)`                            | Marks an active goal as dropped.                                                                                                                          |
+
+`api_complete_goal` raises `23514` when the goal is not active. A `complete`
+goal also fails with `23514` unless every achievement of the game is unlocked.
 
 `api_sync_game_achievements` expects a complete JSON array containing one
 user's achievement state and the game's achievement catalogue. Each item has an
-`api_name`, optional `name`, `description`, and `hidden`, an `unlocked` boolean,
-and an optional `unlocked_at` timestamp. Achievements missing from the supplied
-catalogue are removed. A fully unlocked game becomes `completed`; if a newly
-added achievement means a previously completed game is no longer at 100%, it
-becomes `beaten`.
+`api_name`, optional `name`, `description`, `hidden`, `icon_url`, and
+`icon_gray_url`, an `unlocked` boolean, and an optional `unlocked_at`
+timestamp. Achievements missing from the supplied catalogue are removed. A
+fully unlocked game becomes `completed` and its active `complete` goals are
+achieved with `achieved_at = now()`; if a newly added achievement means a
+previously completed game is no longer at 100%, it becomes `beaten`.
 
 The procedure's changes are atomic. It does not commit internally, so its
 caller can control the transaction and roll it back if needed.
+
+### Session routines
+
+| Routine                                                  | Purpose                                                                                                                                            |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api_create_session(user_id, token_hash, user_agent)`    | Deletes the user's expired and idle sessions, then creates a session that expires in 30 days. Truncates `user_agent` to 300 characters. Returns the ID. |
+| `api_get_session_user(token_hash)`                       | Returns `(session_id, user_id)` for a live session and sets its `last_seen_at`, or no row. It writes, so it is not `STABLE`.                      |
+| `api_get_sessions(user_id, current_session_id)`          | Lists the user's live sessions, most recently used first, with `is_current`.                                                                       |
+| `api_delete_session(user_id, session_id)`                | Deletes one of the user's sessions and returns its ID.                                                                                             |
+| `api_delete_user_sessions(user_id)`                      | Deletes all of the user's sessions and returns how many were deleted.                                                                              |
 
 ### Read routines
 
@@ -168,10 +207,15 @@ caller can control the transaction and roll it back if needed.
 - `api_get_game(game_id)`
 - `api_get_genres()`
 - `api_get_platforms()`
-- `api_get_library(user_id)`
-- `api_get_achievements(game_id, user_id)`: `user_id` is optional.
-- `api_get_play_sessions(user_id, entry_id)`
-- `api_get_goals(user_id)`
+- `api_get_library(user_id, status)`: `status` is optional.
+- `api_get_entry(user_id, entry_id)`: one row or none.
+- `api_get_achievements(user_id, entry_id)`: the game's achievements with icon
+  URLs and the user's unlocks. No rows if the entry isn't the user's.
+- `api_get_play_sessions(user_id, entry_id)`: includes `updated_at`.
+- `api_get_goals(user_id, entry_id)`: `entry_id` is optional. Newest first by
+  `created_at`, then goal ID.
+- `api_get_goals_achieved_by_month(user_id)`: `(month, achieved)` with months as
+  `YYYY-MM`, only achieved goals, ordered by month.
 - `api_get_dashboard(user_id)`
 - `api_get_hours_by_genre(user_id)`
 

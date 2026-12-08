@@ -39,7 +39,7 @@ These are settled. Don't re-decide them in a step; if one turns out wrong, stop 
 
 Each step is one agent session. Steps 1 and 2 need only PostgreSQL. Step 3 needs steps 1 and 2. Steps 5 and 6 both need step 4 but not each other. Step 7 needs 4 to 6, step 8 needs 7.
 
-- [ ] [Step 1](steps/1-step.md): DB for ownership, sessions, custom goals, note edits, achievement icons
+- [x] [Step 1](steps/1-step.md): DB for ownership, sessions, custom goals, note edits, achievement icons
 - [ ] [Step 2](steps/2-step.md): DB for the Steam import, auto-status and incremental sync
 - [ ] [Step 3](steps/3-step.md): Backend skeleton: crate, config, pool, errors, security headers, static files, health
 - [ ] [Step 4](steps/4-step.md): Auth: Steam OpenID, sessions, `AuthUser`, `Origin` check, `/api/me`, sessions endpoints
