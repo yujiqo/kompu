@@ -8,6 +8,7 @@
     const tr = document.createElement("tr");
     const name = document.createElement("th");
     name.scope = "row";
+    name.align = "left";
     name.textContent = label;
     tr.append(name);
     if (max !== undefined) {

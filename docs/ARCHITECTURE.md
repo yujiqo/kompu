@@ -142,7 +142,7 @@ Images are not stored, only their paths. Older apps keep their images at `https:
 
 ## Frontend
 
-`web/` is temporary. Plain HTML pages, one JS file per page and shared `api.js` and `nav.js`. There is no CSS, the pages use browser default styles, and image sizes come from `width` and `height` attributes. No build step, no frameworks, no CDN. The backend serves the folder as static files.
+`web/` is temporary. Plain HTML pages, one JS file per page and shared `api.js` and `nav.js`. There is no CSS, the pages use browser default styles, and image sizes come from `width` and `height` attributes. Table header cells get `align="left"`, because browsers center `<th>` by default. No build step, no frameworks, no CDN. The backend serves the folder as static files.
 
 Pages: `index.html` (login), `sync.html` (first-sync progress), `library.html`, `game.html?entry=<id>`, `goals.html`, `dashboard.html` and `sessions.html`.
 
