@@ -1,6 +1,6 @@
 # Architecture
 
-This file describes kompu as it is built. Right now only the database exists. The backend and frontend sections describe the design that steps 3 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
+This file describes kompu as it is built. Right now the database and the backend skeleton (config, pool, errors, security headers, static files, health check) exist. The rest of the backend and the frontend sections describe the design that steps 4 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
 
 ## Overview
 
@@ -50,22 +50,26 @@ See [DATABASE.md](DATABASE.md) for every table, view and routine. Tables: `users
 
 There are no migration files yet. Changes are edits to `schema.sql` and `api.sql` followed by `./db/reset.sh`, which drops all data. `db/test.sql` runs in a transaction and rolls back.
 
-## Backend (planned)
+## Backend
 
-The crate lives in `backend/` and is named `kompu`.
+The crate lives in `backend/` and is named `kompu`. The skeleton from step 3 exists: `main.rs`, `config.rs`, `error.rs`, `db.rs` and `routes/health.rs`. `auth.rs`, `steam.rs`, `sync.rs` and the other route files are planned, and `main.rs` doesn't start a metadata worker yet.
 
 | File | Responsibility |
 | --- | --- |
 | `main.rs` | Load config, open the pool, start the metadata worker, build the router, serve `web/` as static files, bind. |
-| `config.rs` | Read `.env` into a `Config` (`DATABASE_URL`, `STEAM_API_KEY`, `PUBLIC_URL`, `BIND_ADDR`). |
+| `config.rs` | Read `.env` into a `Config` (`DATABASE_URL`, `STEAM_API_KEY`, `PUBLIC_URL`, `BIND_ADDR`, optional `WEB_DIR`). |
 | `error.rs` | `AppError` and its `IntoResponse`: SQLSTATE to HTTP mapping, JSON error body. |
 | `auth.rs` | OpenID redirect and verification, token generation and hashing, cookies, `AuthUser` extractor, `Origin` check middleware. |
 | `steam.rs` | The only code that calls Steam. Typed responses for `GetPlayerSummaries`, `GetOwnedGames`, `GetSchemaForGame`, `GetPlayerAchievements`, `appdetails`. |
 | `sync.rs` | `SyncHub`: per-user lock and `tokio::sync::broadcast` progress channel, the sync task, the metadata worker queue. |
 | `db.rs` | One async function per `api_*` routine. The only file with SQL strings. |
-| `routes/*.rs` | `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals`, `dashboard`. Thin handlers. |
+| `routes/*.rs` | `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals`, `dashboard`. Thin handlers. |
 
-Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`.
+Shared state is an `AppState { pool: PgPool, config: Arc<Config>, http: reqwest::Client, sync: SyncHub }` passed with axum's `State`. For now it holds only `pool` and `config`; steps 4 and 5 add `http` and `sync`.
+
+At startup the backend calls `dotenvy::dotenv()`, which also searches parent directories, so `cargo run` in `backend/` finds the `.env` at the repository root. A missing required variable, an unreachable database (5 second acquire timeout) or a bind error stops the process with a one-line message and exit code 1. `PUBLIC_URL` is stored without a trailing slash. `Config` has a hand-written `Debug` that hides `DATABASE_URL` and `STEAM_API_KEY`. `WEB_DIR` defaults to `../web`, relative to the working directory. The pool has at most 10 connections. Ctrl-C shuts the server down gracefully. `TraceLayer` logs one line per request at the `info` level, so `RUST_LOG=kompu=info,tower_http=info` shows them.
+
+Every response, including static files and 404s, gets the three security headers listed under [Auth](#auth-planned) from `SetResponseHeaderLayer::overriding` in `main.rs`.
 
 Queries use sqlx at runtime (`sqlx::query_as::<_, T>(...)`), not the compile-time macros, so building doesn't need a live database. `NUMERIC` columns map to `rust_decimal::Decimal` (serialized as JSON numbers), `TIMESTAMPTZ` to `chrono::DateTime<Utc>`, `TEXT[]` to `Vec<String>`.
 
@@ -78,7 +82,7 @@ Queries use sqlx at runtime (`sqlx::query_as::<_, T>(...)`), not the compile-tim
 | `23505` | duplicate | 409 |
 | anything else | | 500 |
 
-Backend-only errors: no or expired session is 401, bad `Origin` is 403, a sync already running is 409, a Steam failure is 502. The body is always `{"error": {"code": "not_found", "message": "..."}}`. For 500 the message is generic and the details go to the log.
+Backend-only errors: no or expired session is 401, bad `Origin` is 403, a sync already running is 409, a Steam failure is 502. The body is always `{"error": {"code": "not_found", "message": "..."}}`. For 500 the message is generic and the details go to the log. For a DB error mapped to 404, 409 or 422 the message is the DB's exception message, for example `Library entry 5 not found`. The mapping is `status_for_sqlstate` in `error.rs`.
 
 ## Auth (planned)
 

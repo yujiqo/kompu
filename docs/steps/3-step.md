@@ -64,4 +64,27 @@ The owner knows basic Rust syntax but not async or web frameworks yet. Keep the 
 
 ## Handoff
 
-To be filled in by the agent that finishes this step.
+What changed:
+
+- `backend/`: new crate `kompu` with `main.rs`, `config.rs`, `error.rs`, `db.rs`, `routes/mod.rs` and `routes/health.rs`. Versions from `cargo add`: axum 0.8.9, tower-http 0.7.1, sqlx 0.9.1, tokio 1.54.1, rust_decimal 1.43.0, chrono 0.4.45, thiserror 2.0.21. `Cargo.lock` is new and should be committed, since this is a binary crate.
+- `web/index.html`: placeholder page.
+- `.env.example`: new `WEB_DIR=../web`, and `DATABASE_URL` now uses `127.0.0.1` instead of `localhost` (see the IPv6 note in the step 2 handoff).
+- `docs/ARCHITECTURE.md`: the backend section is no longer "planned", with a paragraph on startup and config. `docs/API.md`: the status line says health is built.
+
+Differences from the plan:
+
+- `AppError::NotFound` carries a `String`, like `Invalid` and `Conflict`. The step listed it without a message, but also asked for the DB's message on every 4xx, and the `P0002` messages (`Library entry 5 not found`) are useful in the response. `Unauthorized` and `Forbidden` have fixed messages.
+- `Unauthorized`, `Forbidden` and `SteamUnavailable` aren't used yet, so the enum has `#[expect(dead_code, reason = ...)]`. Remove it when steps 4 and 5 use them; `expect` turns into a warning once the variants are used, so clippy will point at it.
+- `TraceLayer` uses `info` as the level for spans and responses. With the defaults (`debug`) the suggested `RUST_LOG=kompu=info,tower_http=info` showed no request lines.
+- `Config` also holds `web_dir`. Its `Debug` hides `database_url` too, because the URL contains the DB password.
+- `dotenvy::dotenv()` is called at the top of `main`, not inside `Config::from_env`, because tracing reads `RUST_LOG` before the config is loaded.
+- Startup errors go to stderr with `eprintln!` and `exit(1)`, so the message is one plain line, for example `config error: missing environment variable STEAM_API_KEY`.
+- With PostgreSQL stopped, sqlx only reports `pool timed out while waiting for an open connection` after the 5 second acquire timeout, so the message adds "is PostgreSQL running?".
+
+How it was checked: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` (one test, `sqlstate_mapping`) pass. With the variables set on the command line (no `.env` was created), `GET /api/health` returned 200 `{"ok":true}`, `/` returned the placeholder and `/nope` returned 404, all three with the CSP, `X-Content-Type-Options` and `Referrer-Policy` headers. Ctrl-C logged "shutting down" and exited 0. A missing `STEAM_API_KEY` and a database on a closed port both exited 1 with a readable message.
+
+For the next steps:
+
+- Step 4 adds `http: reqwest::Client` to `AppState` (`reqwest` isn't a dependency yet) and the `Origin` check layer. The security header layers are in `main.rs`.
+- `cargo run` must be started in `backend/` for the default `WEB_DIR=../web` to work.
+- The step 1 TODO about the connection `TimeZone` is still open.
