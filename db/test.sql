@@ -809,6 +809,55 @@ END;
 $$;
 
 ------------------
+-- store assets --
+------------------
+DO $$
+DECLARE
+    v_user_id INTEGER;
+    v_import RECORD;
+BEGIN
+    v_user_id := api_upsert_user('76561198000000005', 'Database Test E', NULL);
+    SELECT * INTO v_import FROM api_import_owned_game(v_user_id, 990201, 'Assets Hashed', 1, NULL);
+    PERFORM api_import_owned_game(v_user_id, 990202, 'Assets None', 0, NULL);
+
+    IF (SELECT array_agg(steam_app_id) FROM api_get_games_missing_assets(v_user_id))
+       IS DISTINCT FROM ARRAY[990201, 990202] THEN
+        RAISE EXCEPTION 'New games are not listed as missing assets';
+    END IF;
+
+    PERFORM api_set_game_assets(
+        990201, 'steam/apps/990201/abc/library_capsule.jpg?t=1', '  steam/apps/990201/def/header.jpg  '
+    );
+    IF (SELECT ROW(poster_path, header_path) FROM api_get_entry(v_user_id, v_import.entry_id))
+       IS DISTINCT FROM ROW('steam/apps/990201/abc/library_capsule.jpg?t=1'::TEXT,
+                            'steam/apps/990201/def/header.jpg'::TEXT) THEN
+        RAISE EXCEPTION 'api_get_entry does not return the trimmed asset paths';
+    END IF;
+
+    PERFORM api_set_game_assets(990202, '', NULL);
+    IF (SELECT array_agg(steam_app_id) FROM api_get_games_missing_assets(v_user_id))
+       IS DISTINCT FROM ARRAY[990202] THEN
+        RAISE EXCEPTION 'api_get_games_missing_assets is wrong after setting assets';
+    END IF;
+    IF (SELECT poster_path FROM games WHERE steam_app_id = 990202) IS NOT NULL THEN
+        RAISE EXCEPTION 'A blank asset path was stored';
+    END IF;
+
+    PERFORM api_import_owned_game(v_user_id, 990201, 'Assets Hashed', 2, NULL);
+    IF (SELECT poster_path FROM games WHERE steam_app_id = 990201) IS NULL THEN
+        RAISE EXCEPTION 'Import cleared the asset paths';
+    END IF;
+
+    BEGIN
+        PERFORM api_set_game_assets(-1, 'x', 'y');
+        RAISE EXCEPTION 'Expected an unknown game to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+END;
+$$;
+
+------------------
 -- index checks --
 ------------------
 DO $$

@@ -10,7 +10,7 @@ use crate::error::AppError;
 
 const STATUSES: [&str; 5] = ["backlog", "playing", "beaten", "completed", "dropped"];
 
-const POSTER_BASE: &str = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps";
+const ASSET_BASE: &str = "https://shared.cloudflare.steamstatic.com/store_item_assets";
 
 #[derive(Serialize)]
 pub struct LibraryEntry {
@@ -24,7 +24,11 @@ impl From<db::LibraryEntry> for LibraryEntry {
     fn from(entry: db::LibraryEntry) -> Self {
         let (poster_url, poster_fallback_url) = match entry.steam_app_id {
             Some(app_id) => {
-                let (poster, fallback) = poster_urls(app_id);
+                let (poster, fallback) = poster_urls(
+                    app_id,
+                    entry.poster_path.as_deref(),
+                    entry.header_path.as_deref(),
+                );
                 (Some(poster), Some(fallback))
             }
             None => (None, None),
@@ -37,12 +41,20 @@ impl From<db::LibraryEntry> for LibraryEntry {
     }
 }
 
-/// returns (poster, fallback). not every game has the tall library image,
-/// but every store page has header.jpg
-fn poster_urls(steam_app_id: i32) -> (String, String) {
+/// returns (poster, fallback). sync stores the real paths, because newer apps keep
+/// each image in a hash folder. until then the plain pattern works for older apps
+fn poster_urls(
+    steam_app_id: i32,
+    poster_path: Option<&str>,
+    header_path: Option<&str>,
+) -> (String, String) {
+    let url = |path: Option<&str>, file: &str| match path {
+        Some(path) => format!("{ASSET_BASE}/{path}"),
+        None => format!("{ASSET_BASE}/steam/apps/{steam_app_id}/{file}"),
+    };
     (
-        format!("{POSTER_BASE}/{steam_app_id}/library_600x900.jpg"),
-        format!("{POSTER_BASE}/{steam_app_id}/header.jpg"),
+        url(poster_path, "library_600x900.jpg"),
+        url(header_path, "header.jpg"),
     )
 }
 
@@ -120,8 +132,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn poster_urls_use_app_id() {
-        let (poster, fallback) = poster_urls(620);
+    fn poster_urls_use_stored_paths() {
+        let (poster, fallback) = poster_urls(
+            4564320,
+            Some("steam/apps/4564320/851a/library_capsule.jpg?t=1"),
+            Some("steam/apps/4564320/996a/header.jpg?t=1"),
+        );
+        assert_eq!(
+            poster,
+            "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4564320/851a/library_capsule.jpg?t=1"
+        );
+        assert_eq!(
+            fallback,
+            "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4564320/996a/header.jpg?t=1"
+        );
+    }
+
+    #[test]
+    fn poster_urls_fall_back_to_app_id() {
+        let (poster, fallback) = poster_urls(620, None, None);
         assert_eq!(
             poster,
             "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/620/library_600x900.jpg"

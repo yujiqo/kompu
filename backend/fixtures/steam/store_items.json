@@ -1,0 +1,52 @@
+{
+  "response": {
+    "store_items": [
+      {
+        "item_type": 0,
+        "id": 999999990,
+        "success": 15,
+        "visible": false,
+        "name": "",
+        "store_url_path": "app/0/",
+        "store_url_slug": "",
+        "appid": 0
+      },
+      {
+        "item_type": 0,
+        "id": 4564320,
+        "success": 1,
+        "visible": true,
+        "name": "With Your Coworker",
+        "appid": 4564320,
+        "type": 0,
+        "assets": {
+          "asset_url_format": "steam/apps/4564320/${FILENAME}?t=1783916236",
+          "main_capsule": "5d42f0c68c90d7d3fdb97a97f4365a653ad6e73f/capsule_616x353.jpg",
+          "header": "996a945515a1a66c326b0be5edd79991536d81e7/header.jpg",
+          "library_capsule": "851a47563cf1f19df6159fb2ca9327e0b11e9e51/library_capsule.jpg",
+          "library_capsule_2x": "851a47563cf1f19df6159fb2ca9327e0b11e9e51/library_capsule_2x.jpg",
+          "community_icon": "e3c7e6ed6e509ea58b1b36ce1956275678349de1",
+          "last_modified": 1783916236
+        }
+      },
+      {
+        "item_type": 0,
+        "id": 105600,
+        "success": 1,
+        "visible": true,
+        "name": "Terraria",
+        "appid": 105600,
+        "type": 0,
+        "assets": {
+          "asset_url_format": "steam/apps/105600/${FILENAME}?t=1792530636",
+          "main_capsule": "capsule_616x353.jpg",
+          "header": "header.jpg",
+          "library_capsule": "library_600x900.jpg",
+          "library_capsule_2x": "library_600x900_2x.jpg",
+          "community_icon": "858961e95fbf869f136e1770d586e0caefd4cfac",
+          "last_modified": 1792530636
+        }
+      }
+    ]
+  }
+}

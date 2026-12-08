@@ -200,11 +200,39 @@ pub async fn upsert_game(
     Ok(game_id)
 }
 
+pub async fn get_games_missing_assets(pool: &PgPool, user_id: i32) -> Result<Vec<i32>, AppError> {
+    let app_ids = sqlx::query_scalar("SELECT steam_app_id FROM api_get_games_missing_assets($1)")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(app_ids)
+}
+
+pub async fn set_game_assets(
+    pool: &PgPool,
+    steam_app_id: i32,
+    poster_path: Option<&str>,
+    header_path: Option<&str>,
+) -> Result<(), AppError> {
+    sqlx::query("SELECT api_set_game_assets($1, $2, $3)")
+        .bind(steam_app_id)
+        .bind(poster_path)
+        .bind(header_path)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[derive(Serialize, sqlx::FromRow)]
 pub struct LibraryEntry {
     pub entry_id: i32,
     pub game_id: i32,
     pub steam_app_id: Option<i32>,
+    // only used to build poster_url and poster_fallback_url
+    #[serde(skip)]
+    pub poster_path: Option<String>,
+    #[serde(skip)]
+    pub header_path: Option<String>,
     pub game_title: String,
     pub developer: Option<String>,
     pub release_date: Option<NaiveDate>,
@@ -225,9 +253,9 @@ pub async fn get_library(
     status: Option<&str>,
 ) -> Result<Vec<LibraryEntry>, AppError> {
     let entries = sqlx::query_as::<_, LibraryEntry>(
-        "SELECT entry_id, game_id, steam_app_id, game_title, developer, release_date, \
-         release_date_raw, genres, platforms, status, hours_played, last_played_at, created_at, \
-         beaten_at, completed_at FROM api_get_library($1, $2)",
+        "SELECT entry_id, game_id, steam_app_id, poster_path, header_path, game_title, \
+         developer, release_date, release_date_raw, genres, platforms, status, hours_played, \
+         last_played_at, created_at, beaten_at, completed_at FROM api_get_library($1, $2)",
     )
     .bind(user_id)
     .bind(status)
@@ -242,9 +270,9 @@ pub async fn get_entry(
     entry_id: i32,
 ) -> Result<LibraryEntry, AppError> {
     let entry = sqlx::query_as::<_, LibraryEntry>(
-        "SELECT entry_id, game_id, steam_app_id, game_title, developer, release_date, \
-         release_date_raw, genres, platforms, status, hours_played, last_played_at, created_at, \
-         beaten_at, completed_at FROM api_get_entry($1, $2)",
+        "SELECT entry_id, game_id, steam_app_id, poster_path, header_path, game_title, \
+         developer, release_date, release_date_raw, genres, platforms, status, hours_played, \
+         last_played_at, created_at, beaten_at, completed_at FROM api_get_entry($1, $2)",
     )
     .bind(user_id)
     .bind(entry_id)

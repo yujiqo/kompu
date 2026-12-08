@@ -30,6 +30,9 @@ CREATE TABLE games (
   release_date_raw TEXT,
   steam_app_id INT,
   metadata_synced_at TIMESTAMPTZ,
+  -- image paths under store_item_assets/, newer apps keep each image in a hash folder
+  poster_path TEXT,
+  header_path TEXT,
   CONSTRAINT uq_games_steam_app_id UNIQUE (steam_app_id)
 );
 

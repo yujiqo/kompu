@@ -29,7 +29,7 @@ These are settled. Don't re-decide them in a step; if one turns out wrong, stop 
 - Auth is Steam OpenID 2.0 with server-side sessions: hashed random token in the `sessions` table, `__Host-` HttpOnly Secure SameSite=Lax cookie, 7 days idle and 30 days absolute expiry, `Origin` check on writes, strict CSP, login `state` cookie. No JWT.
 - Sync progress is in memory (`tokio::sync::broadcast`) and streamed over SSE. There is no `sync_runs` table. `users.steam_synced_at` is the only durable sync marker and is set only after a fully successful run.
 - Incremental sync: playtime for every game on every run, achievements only for new games with playtime and games played since the last sync, metadata only where `games.metadata_synced_at` is null.
-- Images are not stored except achievement icon URLs. Posters are built from `steam_app_id`.
+- Images are not stored, only their URLs or paths: achievement icon URLs, and the poster and header paths from `IStoreBrowseService/GetItems`, because newer apps keep images in hash folders. Without a stored path the poster URL is built from `steam_app_id`.
 - Error handling maps SQLSTATE codes to HTTP in `error.rs`. Not-yours is 404.
 - No migration files yet. Edit `schema.sql` and `api.sql` in place and reset. `reset.sh` stays as it is.
 - Runs locally on `http://localhost:3000`. Config in `.env`, documented in `.env.example`.

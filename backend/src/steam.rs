@@ -398,6 +398,89 @@ fn parse_release_date(raw: &str) -> Option<NaiveDate> {
         .ok()
 }
 
+/// image paths relative to `https://shared.cloudflare.steamstatic.com/store_item_assets/`
+#[derive(Debug, PartialEq)]
+pub struct StoreAssets {
+    pub app_id: i32,
+    pub poster_path: Option<String>,
+    pub header_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StoreItemsResponse {
+    response: StoreItemsBody,
+}
+
+#[derive(Deserialize)]
+struct StoreItemsBody {
+    #[serde(default)]
+    store_items: Vec<StoreItem>,
+}
+
+#[derive(Deserialize)]
+struct StoreItem {
+    // an unknown app comes back with appid 0, only id stays the requested one
+    id: i32,
+    assets: Option<StoreItemAssets>,
+}
+
+#[derive(Deserialize)]
+struct StoreItemAssets {
+    asset_url_format: String,
+    library_capsule: Option<String>,
+    header: Option<String>,
+}
+
+/// newer apps keep each image in a hash folder, so the path can't be built from
+/// the app id. `GetItems` takes many ids at once and needs no api key
+pub async fn get_store_assets(
+    http: &Client,
+    app_ids: &[i32],
+) -> Result<Vec<StoreAssets>, SteamError> {
+    let input = serde_json::json!({
+        "ids": app_ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+        "context": { "language": "english", "country_code": "US" },
+        "data_request": { "include_assets": true },
+    });
+    let url = web_api_url(
+        "IStoreBrowseService/GetItems/v1/",
+        &[("input_json", &input.to_string())],
+    )?;
+    let (status, body) = get_text(http, url).await?;
+    check_status(status)?;
+    parse_store_assets(&body)
+}
+
+fn parse_store_assets(body: &str) -> Result<Vec<StoreAssets>, SteamError> {
+    let body: StoreItemsResponse = parse(body)?;
+    let assets = body
+        .response
+        .store_items
+        .into_iter()
+        .filter_map(|item| {
+            let StoreItemAssets {
+                asset_url_format,
+                library_capsule,
+                header,
+            } = item.assets?;
+            // the format is like "steam/apps/620/${FILENAME}?t=1790187113"
+            if !asset_url_format.contains("${FILENAME}") {
+                return None;
+            }
+            let path = |file: Option<String>| {
+                file.filter(|f| !f.is_empty())
+                    .map(|f| asset_url_format.replace("${FILENAME}", &f))
+            };
+            Some(StoreAssets {
+                app_id: item.id,
+                poster_path: path(library_capsule),
+                header_path: path(header),
+            })
+        })
+        .collect();
+    Ok(assets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,5 +597,35 @@ mod tests {
         assert_eq!(parse_release_date("Q3 2025"), None);
         assert_eq!(parse_release_date("Coming soon"), None);
         assert_eq!(parse_release_date("2025"), None);
+    }
+
+    #[test]
+    fn store_assets() {
+        let assets = parse_store_assets(&fixture("store_items.json")).unwrap();
+        assert_eq!(
+            assets,
+            vec![
+                StoreAssets {
+                    app_id: 4564320,
+                    poster_path: Some(
+                        "steam/apps/4564320/851a47563cf1f19df6159fb2ca9327e0b11e9e51/\
+                         library_capsule.jpg?t=1783916236"
+                            .to_string()
+                    ),
+                    header_path: Some(
+                        "steam/apps/4564320/996a945515a1a66c326b0be5edd79991536d81e7/\
+                         header.jpg?t=1783916236"
+                            .to_string()
+                    ),
+                },
+                StoreAssets {
+                    app_id: 105600,
+                    poster_path: Some(
+                        "steam/apps/105600/library_600x900.jpg?t=1792530636".to_string()
+                    ),
+                    header_path: Some("steam/apps/105600/header.jpg?t=1792530636".to_string()),
+                },
+            ]
+        );
     }
 }

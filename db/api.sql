@@ -9,6 +9,8 @@ SELECT
     g.release_date,
     g.release_date_raw,
     g.steam_app_id,
+    g.poster_path,
+    g.header_path,
     COALESCE((
         SELECT array_agg(ge.name ORDER BY ge.name) FROM game_genres gg
         JOIN genres ge ON ge.id = gg.genre_id
@@ -28,6 +30,8 @@ SELECT
     le.user_id,
     le.game_id,
     gc.steam_app_id,
+    gc.poster_path,
+    gc.header_path,
     gc.title AS game_title,
     gc.developer,
     gc.release_date,
@@ -481,6 +485,26 @@ BEGIN
     is_new := v_is_new;
     previous_last_played_at := v_previous_last_played_at;
     RETURN NEXT;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_set_game_assets(
+    p_steam_app_id INTEGER,
+    p_poster_path TEXT,
+    p_header_path TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE games
+    SET poster_path = NULLIF(BTRIM(p_poster_path), ''),
+        header_path = NULLIF(BTRIM(p_header_path), '')
+    WHERE steam_app_id = p_steam_app_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Game with steam_app_id % not found', p_steam_app_id USING ERRCODE = 'P0002';
+    END IF;
 END;
 $$;
 
@@ -1143,6 +1167,22 @@ AS $$
     JOIN games g ON g.id = le.game_id
     WHERE le.user_id = p_user_id AND g.metadata_synced_at IS NULL
     ORDER BY le.hours_played DESC, g.id;
+$$;
+
+-- games without any image path, so a game Steam has no assets for is asked again on the next sync
+CREATE OR REPLACE FUNCTION api_get_games_missing_assets(p_user_id INTEGER)
+RETURNS TABLE (steam_app_id INTEGER)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT g.steam_app_id
+    FROM library_entries le
+    JOIN games g ON g.id = le.game_id
+    WHERE le.user_id = p_user_id
+      AND g.steam_app_id IS NOT NULL
+      AND g.poster_path IS NULL
+      AND g.header_path IS NULL
+    ORDER BY g.steam_app_id;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_metadata_progress(p_user_id INTEGER)

@@ -19,6 +19,8 @@ const PROGRESS_EVERY: usize = 10;
 // the store allows about 200 appdetails requests per 5 minutes per ip
 const METADATA_SPACING: Duration = Duration::from_millis(1500);
 const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(60);
+// steam doesn't document a limit for GetItems. 92 ids in one request worked in a manual test
+const ASSETS_BATCH: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -193,6 +195,8 @@ async fn run_sync(state: &AppState, user_id: i32) -> Result<(usize, usize), AppE
         }
     }
 
+    refresh_assets(state, user_id).await;
+
     let refresh_total = to_refresh.len();
     hub.send(user_id, progress(Phase::Achievements, 0, refresh_total));
 
@@ -230,6 +234,34 @@ async fn run_sync(state: &AppState, user_id: i32) -> Result<(usize, usize), AppE
 
     let _ = hub.metadata_queue.send(user_id);
     Ok((total, refreshed))
+}
+
+/// images are not worth failing a run for, so errors are only logged. a game
+/// without paths is asked again on the next run
+async fn refresh_assets(state: &AppState, user_id: i32) {
+    let app_ids = match db::get_games_missing_assets(&state.pool, user_id).await {
+        Ok(app_ids) => app_ids,
+        Err(err) => {
+            tracing::warn!(user_id, "can't read games missing assets: {err}");
+            return;
+        }
+    };
+    for batch in app_ids.chunks(ASSETS_BATCH) {
+        let assets = match steam::get_store_assets(&state.http, batch).await {
+            Ok(assets) => assets,
+            Err(err) => {
+                tracing::warn!(user_id, "store assets failed: {err:?}");
+                continue;
+            }
+        };
+        for item in assets {
+            let poster = item.poster_path.as_deref();
+            let header = item.header_path.as_deref();
+            if let Err(err) = db::set_game_assets(&state.pool, item.app_id, poster, header).await {
+                tracing::warn!(app_id = item.app_id, "can't store assets: {err}");
+            }
+        }
+    }
 }
 
 fn progress(phase: Phase, done: usize, total: usize) -> SyncEvent {

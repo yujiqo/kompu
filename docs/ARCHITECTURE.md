@@ -10,7 +10,7 @@ browser (web/*.html, *.js)
    ▼
 backend (Rust, axum, one process on 127.0.0.1:3000)
    │  auth, Steam I/O, sync orchestration, validation, HTTP
-   ├──────────────► Steam: OpenID, Web API, Store appdetails
+   ├──────────────► Steam: OpenID, Web API, Store appdetails, GetItems
    │  sqlx: SELECT api_get_*(...), SELECT api_*(...), CALL api_*(...)
    ▼
 PostgreSQL 17 (db/schema.sql, db/api.sql)
@@ -60,7 +60,7 @@ The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `co
 | `config.rs` | Read `.env` into a `Config` (`DATABASE_URL`, `STEAM_API_KEY`, `PUBLIC_URL`, `BIND_ADDR`, optional `WEB_DIR`). |
 | `error.rs` | `AppError` and its `IntoResponse`: SQLSTATE to HTTP mapping, JSON error body. |
 | `auth.rs` | OpenID redirect and verification, token generation and hashing, cookies, `AuthUser` extractor, `Origin` check middleware. |
-| `steam.rs` | The only code that calls Steam. Typed responses for `GetPlayerSummaries`, `GetOwnedGames`, `GetSchemaForGame`, `GetPlayerAchievements`, `appdetails`. |
+| `steam.rs` | The only code that calls Steam. Typed responses for `GetPlayerSummaries`, `GetOwnedGames`, `GetSchemaForGame`, `GetPlayerAchievements`, `appdetails`, `GetItems`. |
 | `sync.rs` | `SyncHub`: per-user lock and `tokio::sync::broadcast` progress channel, the sync task, the metadata worker queue. |
 | `db.rs` | One async function per `api_*` routine. The only file with SQL strings. |
 | `routes/*.rs` | `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals`, `dashboard`. Thin handlers. |
@@ -121,6 +121,7 @@ A sync run for one user (`sync::spawn_run`, then `run_sync` in a background task
 1. Take the user's lock in `SyncHub`. If a run is already active, `POST /api/sync` returns 409 and the client just listens to events.
 2. Read `users.steam_synced_at` as the previous sync time.
 3. Library phase: one `GetOwnedGames` call with `include_appinfo=1` and `include_played_free_games=1`. For each game, call `api_import_owned_game` with the title, hours and `rtime_last_played` (null when it is 0). Hours are `playtime_forever / 60` unrounded, the DB rounds them to one decimal, so a game played for 1 minute starts as `playing`. A game without a name gets the title `App <appid>`. A response without `game_count` means the profile or game details are private, and the run fails with a message telling the user to make game details public.
+   Then image paths (`sync::refresh_assets`): for the games from `api_get_games_missing_assets`, call `IStoreBrowseService/GetItems` with up to 50 app IDs per request and store the paths with `api_set_game_assets`. A failure here is only logged and doesn't fail the run. No progress event is sent for it.
 4. Achievements phase: refresh achievements where `sync::needs_achievement_refresh` says so. With a previous sync time, that is an entry that is new with playtime above 0, or whose `rtime_last_played` is later than the previous sync time. Without one (the first run, or any run after a failed first run), it is every game with playtime above 0. For each game, fetch `GetSchemaForGame`, and `GetPlayerAchievements` only when the schema has achievements, merge them into the snapshot JSON (`sync::merge_achievements`) and `CALL api_sync_game_achievements`. Up to 8 games run concurrently (`buffer_unordered(8)`). A game without stats is synced with an empty snapshot.
 5. If every game succeeded, call `api_mark_user_synced`. If any game failed for a reason other than "no stats", the previous sync time stays, so the next run retries those games. The failures are logged and the run still ends with `done`, where `achievements_refreshed` counts only the games that succeeded.
 6. Queue the user for the metadata worker, release the lock and then send `done`. A failure in step 1 to 5 sends `failed` with a message instead. The lock is released before the last event, so a client that reacts to `done` with a new `POST /api/sync` doesn't get a 409.
@@ -135,9 +136,9 @@ Game metadata (developer, genres, platforms, release date) comes from the Store 
 
 Steam errors are a `steam::SteamError`: `PrivateLibrary`, `NoStats` (HTTP 400 with "no stats" from `GetPlayerAchievements`), `RateLimited` (HTTP 429) and `Failed`. Every Web API error is built from `err.without_url()`, because the URL contains the API key.
 
-The parsers are tested with JSON fixtures in `backend/fixtures/steam/`. They were written by hand after Steam's response shapes, not saved from real responses.
+The parsers are tested with JSON fixtures in `backend/fixtures/steam/`. They were written by hand after Steam's response shapes, not saved from real responses, except `store_items.json`, which is a shortened real `GetItems` response.
 
-Images are not stored. The poster URL is built from `steam_app_id` as `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/<appid>/library_600x900.jpg`, with `header.jpg` from the same folder as the fallback. Achievement icon URLs come from `GetSchemaForGame` and are stored in `achievements.icon_url` and `icon_gray_url`.
+Images are not stored, only their paths. Older apps keep their images at `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/<appid>/library_600x900.jpg` and `header.jpg`, but newer apps keep each image in its own hash folder, like `.../apps/5482350/b3ba9ff7.../library_capsule.jpg`, which can't be built from the app ID. `IStoreBrowseService/GetItems` (with `data_request.include_assets`, no API key needed, not officially documented) returns for each app an `asset_url_format` like `steam/apps/620/${FILENAME}?t=1790187113` and file names for `library_capsule` and `header`. `steam::get_store_assets` fills the format and sync stores the results in `games.poster_path` and `header_path`. The backend builds `poster_url` and `poster_fallback_url` from these paths, and from the old pattern while a path is null (`routes/library.rs`). An unknown app comes back with `success: 15` and no assets, so it is skipped and asked again on the next run. Achievement icon URLs come from `GetSchemaForGame` and are stored in `achievements.icon_url` and `icon_gray_url`.
 
 ## Frontend
 

@@ -11,7 +11,7 @@ Status: every endpoint below is built (health in step 3, auth and sessions in st
 - Bodies are JSON with `Content-Type: application/json`.
 - Times are RFC 3339 strings in UTC. Hours and percents are JSON numbers.
 - Errors: `{"error": {"code": "<code>", "message": "<text>"}}` where code is one of `unauthorized`, `forbidden`, `not_found`, `invalid`, `conflict`, `steam_unavailable`, `internal`. See the error table in [ARCHITECTURE.md](ARCHITECTURE.md#errors).
-- `poster_url` and `poster_fallback_url` in responses are built by the backend from `steam_app_id`, they aren't stored.
+- `poster_url` and `poster_fallback_url` in responses are built by the backend from the image paths sync stored, or from `steam_app_id` when there are none yet. See [ARCHITECTURE.md](ARCHITECTURE.md#sync).
 
 Shared shapes:
 

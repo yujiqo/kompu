@@ -123,6 +123,11 @@ The schema has twelve tables:
   successful sync.
 - `release_date` is the parsed date, when available. `release_date_raw` preserves
   Steam's original text, including values that do not represent a specific date.
+- `poster_path` and `header_path` are image paths under
+  `https://shared.cloudflare.steamstatic.com/store_item_assets/`, for example
+  `steam/apps/620/library_600x900.jpg?t=1790187113`. Newer apps keep each image in
+  a hash folder, so sync stores the paths Steam reports. Both are null until
+  `api_set_game_assets` has stored them.
 - A row in `user_achievements` represents an unlock. `unlocked_at` is required.
 - Goal types are `beat`, `complete`, and `custom`. A `custom` goal needs a
   non-blank `title` (`ck_custom_goal_has_title`). An `achieved` goal needs
@@ -167,7 +172,7 @@ for example `Library entry 5 not found`. Read routines return no rows instead.
 
 ### Views
 
-- `vw_game_catalog`: game metadata with genre and platform arrays.
+- `vw_game_catalog`: game metadata and image paths with genre and platform arrays.
 - `vw_library_entries`: library entries joined with game details, including
   `steam_app_id` and `last_played_at`.
 - `vw_achievement_progress`: total and unlocked achievements per user and
@@ -187,6 +192,7 @@ for example `Library entry 5 not found`. Read routines return no rows instead.
 | `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, sets `metadata_synced_at`, then replaces its genre and platform links from the supplied arrays. A blank developer is stored as null. Returns the game ID. |
 | `api_import_owned_game(user_id, steam_app_id, title, hours, last_played_at)` | Imports one `GetOwnedGames` item, see below. Returns `(game_id, entry_id, is_new, previous_last_played_at)`.                              |
 | `api_mark_user_synced(user_id)`                              | Sets `users.steam_synced_at = now()` and returns it.                                                                                                     |
+| `api_set_game_assets(steam_app_id, poster_path, header_path)` | Stores the image paths of a game. Blank paths are stored as null. Raises `P0002` for an unknown `steam_app_id`. |
 | `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID. Only tests use it; the backend imports through `api_import_owned_game`. |
 | `api_set_library_status(user_id, entry_id, status)`          | Changes a library status. The completion trigger validates `completed`.                                                                                   |
 | `api_sync_game_achievements(user_id, game_id, achievements)` | Synchronizes the full achievement snapshot, unlocks, icon URLs, library completion status, and active `complete` goals.                                   |
@@ -255,6 +261,8 @@ caller can control the transaction and roll it back if needed.
 - `api_get_hours_by_genre(user_id)`
 - `api_get_games_missing_metadata(user_id)`: `(game_id, steam_app_id, title)`
   for games in the user's library with no metadata yet, most played first.
+- `api_get_games_missing_assets(user_id)`: `steam_app_id` of games in the user's
+  library with neither `poster_path` nor `header_path`, ordered by app ID.
 - `api_get_metadata_progress(user_id)`: `(games_total, games_with_metadata)`
   for the user's library.
 
