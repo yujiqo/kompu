@@ -1,7 +1,6 @@
 "use strict";
 
 (function () {
-  const statuses = ["backlog", "playing", "beaten", "completed", "dropped"];
   const columns = 6;
   const tabs = document.getElementById("tabs");
   const list = document.getElementById("list");
@@ -9,9 +8,9 @@
   const error = document.getElementById("error");
 
   const requested = new URLSearchParams(location.search).get("status");
-  const status = statuses.includes(requested) ? requested : null;
+  const status = kompu.statuses.includes(requested) ? requested : null;
 
-  for (const value of [null, ...statuses]) {
+  for (const value of [null, ...kompu.statuses]) {
     const label = value || "all";
     if (value === status) {
       const current = document.createElement("strong");

@@ -53,7 +53,7 @@
 
     fill(
       "statuses",
-      ["backlog", "playing", "beaten", "completed", "dropped"].map((status) =>
+      kompu.statuses.map((status) =>
         row(status, t[`games_${status}`], t.games_total),
       ),
     );

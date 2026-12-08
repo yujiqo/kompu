@@ -5,10 +5,6 @@
   const error = document.getElementById("error");
   const allButton = document.getElementById("all");
 
-  function when(value) {
-    return new Date(value).toLocaleString();
-  }
-
   function showError(message) {
     error.textContent = message;
     error.hidden = false;
@@ -22,7 +18,7 @@
       li.append(current, " - ");
     }
     li.append(
-      `${session.user_agent || "Unknown browser"}, logged in ${when(session.created_at)}, last seen ${when(session.last_seen_at)} `,
+      `${session.user_agent || "Unknown browser"}, logged in ${kompu.when(session.created_at)}, last seen ${kompu.when(session.last_seen_at)} `,
     );
 
     const logout = document.createElement("button");

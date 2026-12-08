@@ -32,10 +32,6 @@
 
   let entry = null;
 
-  function when(value) {
-    return new Date(value).toLocaleString();
-  }
-
   function showMessage(element, message) {
     element.textContent = message;
     element.hidden = !message;
@@ -60,7 +56,7 @@
       ["Genres", entry.genres.join(", ")],
       ["Platforms", entry.platforms.join(", ")],
       ["Hours played", entry.hours_played],
-      ["Last played", entry.last_played_at && when(entry.last_played_at)],
+      ["Last played", entry.last_played_at && kompu.when(entry.last_played_at)],
     ];
     details.replaceChildren(
       ...rows.map(([label, value]) => {
@@ -109,7 +105,7 @@
     }
     text += ` - ${goal.status}`;
     if (goal.achieved_at) {
-      text += ` on ${when(goal.achieved_at)}`;
+      text += ` on ${kompu.when(goal.achieved_at)}`;
     }
     if (goal.goal_type === "complete") {
       text += ` (${goal.achievements_unlocked}/${goal.achievements_total} achievements)`;
@@ -174,8 +170,8 @@
     const li = document.createElement("li");
     const meta = document.createElement("small");
     meta.textContent = note.updated_at
-      ? `${when(note.created_at)}, edited ${when(note.updated_at)}`
-      : when(note.created_at);
+      ? `${kompu.when(note.created_at)}, edited ${kompu.when(note.updated_at)}`
+      : kompu.when(note.created_at);
     const message = document.createElement("strong");
     message.hidden = true;
 
@@ -283,7 +279,7 @@
     }
     li.append(
       achievement.unlocked_at
-        ? ` (unlocked ${when(achievement.unlocked_at)})`
+        ? ` (unlocked ${kompu.when(achievement.unlocked_at)})`
         : achievement.unlocked
           ? " (unlocked)"
           : " (locked)",

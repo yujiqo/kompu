@@ -2,6 +2,12 @@
 
 window.kompu = window.kompu || {};
 
+kompu.statuses = ["backlog", "playing", "beaten", "completed", "dropped"];
+
+kompu.when = function (value) {
+  return new Date(value).toLocaleString();
+};
+
 kompu.api = async function (path, { method = "GET", body } = {}) {
   const options = {
     method,

@@ -19,7 +19,7 @@
       text += `: ${goal.title}`;
     }
     if (goal.achieved_at) {
-      text += `, achieved ${new Date(goal.achieved_at).toLocaleString()}`;
+      text += `, achieved ${kompu.when(goal.achieved_at)}`;
     }
     li.append(text);
 
