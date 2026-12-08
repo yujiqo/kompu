@@ -94,4 +94,24 @@ The auto-status rule: a new entry starts as `backlog` when hours are 0 and `play
 
 ## Handoff
 
-To be filled in by the agent that finishes this step.
+What changed:
+
+- `db/schema.sql`: `games.developer` is nullable, new `games.metadata_synced_at` and `library_entries.last_played_at`.
+- `db/api.sql`: `api_upsert_game` stores a blank developer as null and sets `metadata_synced_at`. `vw_library_entries` has `last_played_at`. New `api_import_owned_game`, `api_mark_user_synced`, `api_get_games_missing_metadata` and `api_get_metadata_progress`. `api_set_steam_playtime` is removed.
+- `db/test.sql`: the old playtime call now goes through the import, and a new `-- steam import --` section covers the tests from task 12, plus an unknown user for both new write routines.
+- `docs/DATABASE.md`: table rows, key rules, the new routines and a paragraph on the import. `docs/ARCHITECTURE.md` and `docs/API.md` already matched, so they are unchanged.
+- Outside the step: `scripts/db-start.sh` and `scripts/db-stop.sh` run a local PostgreSQL with its data in `.pgdata/` (gitignored), described in `docs/DATABASE.md` and the layout in `AGENTS.md`.
+
+Small choices the step didn't spell out:
+
+- `api_import_owned_game` also rejects a null `steam_app_id` with `22023`. A null would bypass `uq_games_steam_app_id` and create a new game on every import.
+- It uses `ON CONFLICT ON CONSTRAINT uq_entry` instead of `ON CONFLICT (user_id, game_id)`, because `game_id` is also an output column of the function and PL/pgSQL would see the name as ambiguous.
+- It finds `is_new` and `previous_last_played_at` with a `SELECT` before the upsert, not with `xmax = 0`.
+- The game's title is only updated when it differs from the stored one.
+- The auto-status compares the hours as given (`p_hours_played > 0`), before they are rounded to `NUMERIC(7, 1)`. A game played for 1 minute starts as `playing` with 0.0 hours.
+
+For the next steps:
+
+- Step 5 converts `playtime_forever` minutes to hours and `rtime_last_played` to a timestamp, passing null when it is 0.
+- The step 1 TODO about the connection `TimeZone` for `api_get_goals_achieved_by_month` is still open.
+- On the owner's machine, connections to `localhost` hang because IPv6 loopback traffic is dropped. Use `127.0.0.1` (for example `PGHOST=127.0.0.1`, and in `DATABASE_URL` in step 3) until that is fixed.

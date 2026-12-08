@@ -38,7 +38,8 @@ SELECT
     le.hours_played,
     le.created_at,
     le.beaten_at,
-    le.completed_at
+    le.completed_at,
+    le.last_played_at
 FROM library_entries le
 JOIN vw_game_catalog gc ON gc.id = le.game_id;
 
@@ -296,19 +297,23 @@ BEGIN
         RAISE EXCEPTION 'title must not be empty' USING ERRCODE = '22023';
     END IF;
 
-    INSERT INTO games AS g (steam_app_id, title, developer, release_date, release_date_raw)
+    INSERT INTO games AS g (
+        steam_app_id, title, developer, release_date, release_date_raw, metadata_synced_at
+    )
     VALUES (
         p_steam_app_id,
         BTRIM(p_title),
-        COALESCE(NULLIF(BTRIM(p_developer), ''), 'Unknown'),
+        NULLIF(BTRIM(p_developer), ''),
         p_release_date,
-        p_release_date_raw
+        p_release_date_raw,
+        now()
     )
     ON CONFLICT (steam_app_id) DO UPDATE
        SET title = EXCLUDED.title,
            developer = EXCLUDED.developer,
            release_date = EXCLUDED.release_date,
-           release_date_raw = EXCLUDED.release_date_raw
+           release_date_raw = EXCLUDED.release_date_raw,
+           metadata_synced_at = EXCLUDED.metadata_synced_at
     RETURNING g.id INTO v_game_id;
 
     DELETE FROM game_genres WHERE game_id = v_game_id;
@@ -404,36 +409,98 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION api_set_steam_playtime(
+CREATE OR REPLACE FUNCTION api_import_owned_game(
     p_user_id INTEGER,
-    p_game_id INTEGER,
-    p_hours_played NUMERIC
+    p_steam_app_id INTEGER,
+    p_title TEXT,
+    p_hours_played NUMERIC,
+    p_last_played_at TIMESTAMPTZ
 )
-RETURNS NUMERIC
+RETURNS TABLE (
+    game_id INTEGER,
+    entry_id INTEGER,
+    is_new BOOLEAN,
+    previous_last_played_at TIMESTAMPTZ
+)
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_hours NUMERIC(7,1);
+    v_game_id INTEGER;
+    v_entry_id INTEGER;
+    v_is_new BOOLEAN;
+    v_previous_last_played_at TIMESTAMPTZ;
 BEGIN
+    IF p_steam_app_id IS NULL THEN
+        RAISE EXCEPTION 'steam_app_id must not be null' USING ERRCODE = '22023';
+    END IF;
+    IF NULLIF(BTRIM(p_title), '') IS NULL THEN
+        RAISE EXCEPTION 'title must not be empty' USING ERRCODE = '22023';
+    END IF;
     IF p_hours_played IS NULL OR p_hours_played < 0 THEN
         RAISE EXCEPTION 'hours_played must be zero or greater' USING ERRCODE = '22023';
     END IF;
 
-    UPDATE library_entries
-    SET hours_played = p_hours_played
-    WHERE user_id = p_user_id AND game_id = p_game_id
-    RETURNING hours_played INTO v_hours;
-
+    PERFORM 1 FROM users u WHERE u.id = p_user_id;
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'No library entry for user % and game %', p_user_id, p_game_id
-            USING ERRCODE = 'P0002';
+        RAISE EXCEPTION 'User % not found', p_user_id USING ERRCODE = 'P0002';
     END IF;
 
+    -- metadata belongs to api_upsert_game, so only the title is touched here
+    INSERT INTO games AS g (steam_app_id, title)
+    VALUES (p_steam_app_id, BTRIM(p_title))
+    ON CONFLICT (steam_app_id) DO UPDATE
+       SET title = EXCLUDED.title
+     WHERE g.title IS DISTINCT FROM EXCLUDED.title
+    RETURNING g.id INTO v_game_id;
+
+    IF v_game_id IS NULL THEN
+        SELECT g.id INTO v_game_id FROM games g WHERE g.steam_app_id = p_steam_app_id;
+    END IF;
+
+    SELECT le.last_played_at INTO v_previous_last_played_at
+    FROM library_entries le
+    WHERE le.user_id = p_user_id AND le.game_id = v_game_id;
+    v_is_new := NOT FOUND;
+
+    -- status is only picked for a new entry, after that the user and achievement sync own it
+    INSERT INTO library_entries AS le (user_id, game_id, status, hours_played, last_played_at)
+    VALUES (
+        p_user_id,
+        v_game_id,
+        CASE WHEN p_hours_played > 0 THEN 'playing' ELSE 'backlog' END,
+        p_hours_played,
+        p_last_played_at
+    )
+    ON CONFLICT ON CONSTRAINT uq_entry DO UPDATE
+       SET hours_played = EXCLUDED.hours_played,
+           last_played_at = EXCLUDED.last_played_at
+    RETURNING le.id INTO v_entry_id;
+
+    game_id := v_game_id;
+    entry_id := v_entry_id;
+    is_new := v_is_new;
+    previous_last_played_at := v_previous_last_played_at;
+    RETURN NEXT;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_mark_user_synced(p_user_id INTEGER)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_synced_at TIMESTAMPTZ;
+BEGIN
     UPDATE users
     SET steam_synced_at = now()
-    WHERE id = p_user_id;
+    WHERE id = p_user_id
+    RETURNING steam_synced_at INTO v_synced_at;
 
-    RETURN v_hours;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'User % not found', p_user_id USING ERRCODE = 'P0002';
+    END IF;
+
+    RETURN v_synced_at;
 END;
 $$;
 
@@ -1041,6 +1108,30 @@ LANGUAGE sql
 STABLE
 AS $$
     SELECT * FROM vw_user_dashboard WHERE user_id = p_user_id;
+$$;
+
+CREATE OR REPLACE FUNCTION api_get_games_missing_metadata(p_user_id INTEGER)
+RETURNS TABLE (game_id INTEGER, steam_app_id INTEGER, title TEXT)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT g.id, g.steam_app_id, g.title
+    FROM library_entries le
+    JOIN games g ON g.id = le.game_id
+    WHERE le.user_id = p_user_id AND g.metadata_synced_at IS NULL
+    ORDER BY le.hours_played DESC, g.id;
+$$;
+
+CREATE OR REPLACE FUNCTION api_get_metadata_progress(p_user_id INTEGER)
+RETURNS TABLE (games_total BIGINT, games_with_metadata BIGINT)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT COUNT(*)::BIGINT,
+           COUNT(*) FILTER (WHERE g.metadata_synced_at IS NOT NULL)::BIGINT
+    FROM library_entries le
+    JOIN games g ON g.id = le.game_id
+    WHERE le.user_id = p_user_id;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_hours_by_genre(p_user_id INTEGER)

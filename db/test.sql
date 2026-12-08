@@ -71,7 +71,7 @@ BEGIN
 END;
 $$;
 
-SELECT api_set_steam_playtime(:user_a_id, :game_id, 12.5);
+SELECT * FROM api_import_owned_game(:user_a_id, 990001, 'Kompu SQL Test Game', 12.5, NULL);
 SELECT api_add_play_session(:user_a_id, :entry_a_id, 'Test note for the library entry') AS note_id \gset
 SELECT api_create_goal(:user_a_id, :entry_a_id, 'complete') AS goal_a_id \gset
 
@@ -669,6 +669,133 @@ BEGIN
        <> (SELECT array_agg(x ORDER BY x DESC) FROM unnest(v_goal_ids) AS x) THEN
         RAISE EXCEPTION 'api_get_goals is not ordered newest first';
     END IF;
+END;
+$$;
+
+------------------
+-- steam import --
+------------------
+DO $$
+DECLARE
+    v_user_id INTEGER;
+    v_import RECORD;
+    v_meta_game_id INTEGER;
+    v_completed_entry_id INTEGER;
+    v_progress RECORD;
+    v_synced_at TIMESTAMPTZ;
+BEGIN
+    v_user_id := api_upsert_user('76561198000000004', 'Database Test D', NULL);
+
+    SELECT * INTO v_import FROM api_import_owned_game(v_user_id, 990101, 'Import Unplayed', 0, NULL);
+    IF NOT v_import.is_new OR v_import.previous_last_played_at IS NOT NULL THEN
+        RAISE EXCEPTION 'First import was not reported as new';
+    END IF;
+    IF (SELECT developer IS NOT NULL OR metadata_synced_at IS NOT NULL
+        FROM games WHERE id = v_import.game_id) THEN
+        RAISE EXCEPTION 'Import set developer or metadata_synced_at';
+    END IF;
+    IF (SELECT status FROM library_entries WHERE id = v_import.entry_id) <> 'backlog' THEN
+        RAISE EXCEPTION 'Import with 0 hours did not start as backlog';
+    END IF;
+
+    SELECT * INTO v_import
+    FROM api_import_owned_game(v_user_id, 990102, 'Import Played', 3.5, '2026-01-10 12:00:00+00');
+    IF (SELECT status FROM library_entries WHERE id = v_import.entry_id) <> 'playing' THEN
+        RAISE EXCEPTION 'Import with hours did not start as playing';
+    END IF;
+
+    PERFORM api_set_library_status(v_user_id, v_import.entry_id, 'dropped');
+    SELECT * INTO v_import
+    FROM api_import_owned_game(v_user_id, 990102, 'Import Played', 5.0, '2026-02-10 12:00:00+00');
+    IF v_import.is_new THEN
+        RAISE EXCEPTION 'Second import was reported as new';
+    END IF;
+    IF v_import.previous_last_played_at IS DISTINCT FROM '2026-01-10 12:00:00+00'::TIMESTAMPTZ THEN
+        RAISE EXCEPTION 'Second import returned previous_last_played_at %', v_import.previous_last_played_at;
+    END IF;
+    IF (SELECT ROW(status, hours_played, last_played_at)
+        FROM library_entries WHERE id = v_import.entry_id)
+       IS DISTINCT FROM ROW('dropped'::TEXT, 5.0::NUMERIC(7, 1), '2026-02-10 12:00:00+00'::TIMESTAMPTZ) THEN
+        RAISE EXCEPTION 'Second import did not update hours and last_played_at or changed the status';
+    END IF;
+
+    v_meta_game_id := api_upsert_game(
+        990103, 'Import Meta', 'Meta Studio', DATE '2024-05-01', '1 May, 2024',
+        ARRAY['Action'], ARRAY['Windows']
+    );
+    IF (SELECT metadata_synced_at IS NULL FROM games WHERE id = v_meta_game_id) THEN
+        RAISE EXCEPTION 'api_upsert_game did not set metadata_synced_at';
+    END IF;
+    SELECT * INTO v_import
+    FROM api_import_owned_game(v_user_id, 990103, 'Import Meta Renamed', 1, NULL);
+    IF v_import.game_id <> v_meta_game_id THEN
+        RAISE EXCEPTION 'Import created a second game for the same steam_app_id';
+    END IF;
+    IF (SELECT ROW(title, developer, array_to_string(genres, ','), array_to_string(platforms, ','))
+        FROM vw_game_catalog WHERE id = v_meta_game_id)
+       IS DISTINCT FROM ROW('Import Meta Renamed'::TEXT, 'Meta Studio'::TEXT, 'Action'::TEXT, 'Windows'::TEXT) THEN
+        RAISE EXCEPTION 'Import changed metadata or did not update the title';
+    END IF;
+    IF (SELECT metadata_synced_at IS NULL FROM games WHERE id = v_meta_game_id) THEN
+        RAISE EXCEPTION 'Import cleared metadata_synced_at';
+    END IF;
+
+    SELECT * INTO v_import FROM api_import_owned_game(v_user_id, 990104, 'Import Completed', 2, NULL);
+    v_completed_entry_id := v_import.entry_id;
+    CALL api_sync_game_achievements(
+        v_user_id, v_import.game_id, '[{"api_name":"only","unlocked":true}]'::JSONB
+    );
+    PERFORM api_import_owned_game(v_user_id, 990104, 'Import Completed', 4, NULL);
+    IF (SELECT status FROM library_entries WHERE id = v_completed_entry_id) <> 'completed' THEN
+        RAISE EXCEPTION 'Import changed a completed entry';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM api_get_games_missing_metadata(v_user_id) WHERE game_id = v_meta_game_id) THEN
+        RAISE EXCEPTION 'A game with metadata is listed as missing metadata';
+    END IF;
+    IF (SELECT array_agg(steam_app_id) FROM api_get_games_missing_metadata(v_user_id))
+       IS DISTINCT FROM ARRAY[990102, 990104, 990101] THEN
+        RAISE EXCEPTION 'api_get_games_missing_metadata is wrong or not ordered by hours';
+    END IF;
+
+    SELECT * INTO v_progress FROM api_get_metadata_progress(v_user_id);
+    IF v_progress.games_total <> 4 OR v_progress.games_with_metadata <> 1 THEN
+        RAISE EXCEPTION 'api_get_metadata_progress returned % of %',
+            v_progress.games_with_metadata, v_progress.games_total;
+    END IF;
+
+    IF (SELECT steam_synced_at FROM users WHERE id = v_user_id) IS NOT NULL THEN
+        RAISE EXCEPTION 'Import set steam_synced_at';
+    END IF;
+    v_synced_at := api_mark_user_synced(v_user_id);
+    IF (SELECT steam_synced_at FROM users WHERE id = v_user_id) IS DISTINCT FROM v_synced_at THEN
+        RAISE EXCEPTION 'api_mark_user_synced did not set steam_synced_at';
+    END IF;
+
+    BEGIN
+        PERFORM api_import_owned_game(v_user_id, 990105, 'Negative', -1, NULL);
+        RAISE EXCEPTION 'Expected negative hours to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN invalid_parameter_value THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_import_owned_game(v_user_id, 990105, '   ', 0, NULL);
+        RAISE EXCEPTION 'Expected a blank title to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN invalid_parameter_value THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_import_owned_game(-1, 990105, 'No User', 0, NULL);
+        RAISE EXCEPTION 'Expected an unknown user to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_mark_user_synced(-1);
+        RAISE EXCEPTION 'Expected an unknown user to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
 END;
 $$;
 

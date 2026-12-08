@@ -25,10 +25,11 @@ CREATE INDEX idx_sessions_user ON sessions (user_id);
 CREATE TABLE games (
   id SERIAL PRIMARY KEY,
   title TEXT NOT NULL,
-  developer TEXT NOT NULL,
+  developer TEXT,
   release_date DATE,
   release_date_raw TEXT,
   steam_app_id INT,
+  metadata_synced_at TIMESTAMPTZ,
   CONSTRAINT uq_games_steam_app_id UNIQUE (steam_app_id)
 );
 
@@ -80,6 +81,7 @@ CREATE TABLE library_entries (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now (),
   beaten_at TIMESTAMPTZ,
   completed_at TIMESTAMPTZ,
+  last_played_at TIMESTAMPTZ,
   CONSTRAINT uq_entry UNIQUE (user_id, game_id),
   CONSTRAINT ck_beaten_has_date CHECK (
     status <> 'beaten'

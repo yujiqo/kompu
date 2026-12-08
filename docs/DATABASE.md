@@ -18,6 +18,18 @@ tools, and SQL tests.
 
 ## Resetting and testing
 
+To run a local server, use the scripts in `scripts/`:
+
+```sh
+./scripts/db-start.sh
+./scripts/db-stop.sh
+```
+
+The first start creates a cluster in `.pgdata/` (gitignored) owned by your OS
+user, with `trust` auth. The server listens only on `localhost:5432`, and its
+log is `.pgdata/server.log`. Delete `.pgdata/` while the server is stopped to
+start over.
+
 `reset.sh` requires `psql` and a PostgreSQL administrator connection. Run it
 from the project root:
 
@@ -74,12 +86,12 @@ The schema has twelve tables:
 | ------------------- | ------------------------------------------------------------------------------------------------- |
 | `users`             | Steam users, profile details, and the last Steam sync time.                                       |
 | `sessions`          | Login sessions: the SHA-256 of the cookie token, user agent, last use, and expiry.                |
-| `games`             | Game catalogue, including parsed and raw Steam release-date values.                               |
+| `games`             | Game catalogue, including parsed and raw Steam release-date values and when metadata was loaded.  |
 | `genres`            | Genre reference data.                                                                             |
 | `platforms`         | Supported-platform reference data; initially Windows, macOS, and Linux.                           |
 | `game_genres`       | Many-to-many relationship between games and genres.                                               |
 | `game_platforms`    | Many-to-many relationship between games and supported platforms.                                  |
-| `library_entries`   | One entry per user and game, including status and cached Steam playtime.                          |
+| `library_entries`   | One entry per user and game, including status, cached Steam playtime and last-played time.        |
 | `achievements`      | Achievement metadata for a game, identified by its Steam API name, with icon URLs.                |
 | `user_achievements` | Achievements unlocked by each user, with the unlock timestamp.                                    |
 | `play_sessions`     | User-authored notes attached to a library entry; these are not timed sessions.                    |
@@ -98,8 +110,17 @@ The schema has twelve tables:
   status is set.
 - A completion trigger rejects `completed` unless the user has unlocked every
   achievement for the game.
-- `hours_played` is cached from Steam data for fast reads. It is updated through
-  `api_set_steam_playtime`; it is not calculated from notes.
+- `hours_played` and `last_played_at` are cached from Steam data for fast reads.
+  They are updated through `api_import_owned_game`; hours are not calculated
+  from notes.
+- A new library entry from the import starts as `backlog` when its hours are 0
+  and `playing` otherwise. The import never changes the status of an existing
+  entry; after that only the user and achievement sync change it.
+- A game can exist with only a title. `developer` is null when it isn't loaded
+  yet or Steam doesn't give one. `metadata_synced_at` is null until
+  `api_upsert_game` has stored the game's metadata.
+- `users.steam_synced_at` is set only by `api_mark_user_synced`, after a fully
+  successful sync.
 - `release_date` is the parsed date, when available. `release_date_raw` preserves
   Steam's original text, including values that do not represent a specific date.
 - A row in `user_achievements` represents an unlock. `unlocked_at` is required.
@@ -148,7 +169,7 @@ for example `Library entry 5 not found`. Read routines return no rows instead.
 
 - `vw_game_catalog`: game metadata with genre and platform arrays.
 - `vw_library_entries`: library entries joined with game details, including
-  `steam_app_id`.
+  `steam_app_id` and `last_played_at`.
 - `vw_achievement_progress`: total and unlocked achievements per user and
   game, with the achievement percentage.
 - `vw_goal_progress`: goals with their `entry_id`, `steam_app_id`, `title`,
@@ -163,10 +184,11 @@ for example `Library entry 5 not found`. Read routines return no rows instead.
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `api_upsert_user(steam_id, display_name, avatar_url)`        | Creates or refreshes a Steam user and returns the user ID.                                                                                                |
 | `api_upsert_genres(names[])`                                 | Inserts missing genres and returns their IDs and names.                                                                                                   |
-| `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, then replaces its genre and platform links from the supplied arrays. Returns the game ID.                             |
-| `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID.                                                                            |
+| `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, sets `metadata_synced_at`, then replaces its genre and platform links from the supplied arrays. A blank developer is stored as null. Returns the game ID. |
+| `api_import_owned_game(user_id, steam_app_id, title, hours, last_played_at)` | Imports one `GetOwnedGames` item, see below. Returns `(game_id, entry_id, is_new, previous_last_played_at)`.                              |
+| `api_mark_user_synced(user_id)`                              | Sets `users.steam_synced_at = now()` and returns it.                                                                                                     |
+| `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID. Only tests use it; the backend imports through `api_import_owned_game`. |
 | `api_set_library_status(user_id, entry_id, status)`          | Changes a library status. The completion trigger validates `completed`.                                                                                   |
-| `api_set_steam_playtime(user_id, game_id, hours)`            | Updates cached playtime and the user's Steam sync timestamp.                                                                                              |
 | `api_sync_game_achievements(user_id, game_id, achievements)` | Synchronizes the full achievement snapshot, unlocks, icon URLs, library completion status, and active `complete` goals.                                   |
 | `api_add_play_session(user_id, entry_id, notes)`             | Adds a note to the user's entry and returns its ID. Rejects null or blank notes with `22023` and stores the trimmed text.                                  |
 | `api_update_play_session(user_id, note_id, notes)`           | Replaces a note's text and sets `updated_at`. Same validation as adding.                                                                                  |
@@ -174,6 +196,17 @@ for example `Library entry 5 not found`. Read routines return no rows instead.
 | `api_create_goal(user_id, entry_id, goal_type, title)`       | Creates a goal on the user's entry and returns its ID. `title` is optional and trimmed; a `custom` goal without one fails with `23514`.                   |
 | `api_complete_goal(user_id, goal_id)`                        | Achieves an active goal and sets `achieved_at`. `beat` sets the entry to `beaten` unless it is `completed`, `complete` sets `completed`, `custom` leaves it. |
 | `api_drop_goal(user_id, goal_id)`                            | Marks an active goal as dropped.                                                                                                                          |
+
+`api_import_owned_game` rejects a null `steam_app_id`, a blank title, or null or
+negative hours with `22023`, and an unknown user with `P0002`. It creates the
+game with only `steam_app_id` and `title`, or updates only the title of an
+existing game, so metadata from `api_upsert_game` is kept. It creates the entry
+with the auto-status rule above, or updates only `hours_played` and
+`last_played_at` of an existing one. `is_new` is true when the entry was
+created by this call. `previous_last_played_at` is the entry's
+`last_played_at` before the call, which sync compares with the previous sync
+time. The auto-status uses the hours as given, before they are rounded to one
+decimal, so a game played for 1 minute starts as `playing` with 0.0 hours.
 
 `api_complete_goal` raises `23514` when the goal is not active. A `complete`
 goal also fails with `23514` unless every achievement of the game is unlocked.
@@ -218,6 +251,10 @@ caller can control the transaction and roll it back if needed.
   `YYYY-MM`, only achieved goals, ordered by month.
 - `api_get_dashboard(user_id)`
 - `api_get_hours_by_genre(user_id)`
+- `api_get_games_missing_metadata(user_id)`: `(game_id, steam_app_id, title)`
+  for games in the user's library with no metadata yet, most played first.
+- `api_get_metadata_progress(user_id)`: `(games_total, games_with_metadata)`
+  for the user's library.
 
 The Rust API can call read functions with `SELECT` and invoke achievement sync
 with `CALL`.
