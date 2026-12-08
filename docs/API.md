@@ -34,7 +34,7 @@ Note { id, entry_id, notes, created_at, updated_at|null }
 
 `release_date` is a `YYYY-MM-DD` string. `steam_app_id`, and with it the poster URLs, is null only for games that didn't come from Steam, which the app doesn't create. In a `Goal`, `entry_id`, `library_status` and `hours_played` are null only if the library entry is gone. The `|null` marks match the nullable columns, so a client should handle them.
 
-Every endpoint with `{entry_id}` in the path returns 404 when the entry isn't the user's, also the list endpoints. The handler reads the entry with `api_get_entry` next to the list, because the list routines return an empty list in that case.
+Every endpoint with `{entry_id}` in the path returns 404 when the entry isn't the user's, also the list endpoints, because the list routines raise `P0002` in that case.
 
 ## Health
 
@@ -102,13 +102,13 @@ Setting `completed` by hand fails with 422 unless every achievement is unlocked.
 | --- | --- | --- | --- |
 | `GET /api/goals` | `api_get_goals(user_id, NULL)` | query `status` (optional: `active`, `achieved`, `dropped`), filtered in the handler | `[Goal]`, newest first |
 | `GET /api/library/{entry_id}/goals` | `api_get_goals(user_id, entry_id)` | none | `[Goal]` |
-| `POST /api/library/{entry_id}/goals` | `api_create_goal(user_id, entry_id, goal_type, title)` | `{"goal_type": "beat"|"complete"|"custom", "title": "..."|null}`. `title` is required for `custom`, at most 200 characters | 201 `Goal` |
-| `POST /api/goals/{id}/complete` | `api_complete_goal(user_id, id)` | none | `Goal` |
-| `POST /api/goals/{id}/drop` | `api_drop_goal(user_id, id)` | none | `Goal` |
+| `POST /api/library/{entry_id}/goals` | `api_create_goal(user_id, entry_id, goal_type, title)`, `api_get_goal(user_id, id)` | `{"goal_type": "beat"|"complete"|"custom", "title": "..."|null}`. `title` is required for `custom`, at most 200 characters | 201 `Goal` |
+| `POST /api/goals/{id}/complete` | `api_complete_goal(user_id, id)`, `api_get_goal(user_id, id)` | none | `Goal` |
+| `POST /api/goals/{id}/drop` | `api_drop_goal(user_id, id)`, `api_get_goal(user_id, id)` | none | `Goal` |
 
 Completing a `beat` goal sets the entry to `beaten` unless it is already `completed`. Completing a `complete` goal sets `completed` and fails with 422 unless every achievement is unlocked. A `custom` goal doesn't change the entry. A `complete` goal is also achieved automatically by sync when the game reaches 100%.
 
-Create, complete and drop return the goal re-read with `api_get_goals`. A `title` on a `beat` or `complete` goal is stored too, with the same 200 character limit; a blank title is stored as null. Completing a goal that isn't active is 422, dropping one is 404 (`Active goal 5 not found`). Several goals of the same type on one game are allowed.
+Create, complete and drop return the goal re-read with `api_get_goal`. A `title` on a `beat` or `complete` goal is stored too, with the same 200 character limit; a blank title is stored as null. Completing a goal that isn't active is 422, dropping one is 404 (`Active goal 5 not found`). Several goals of the same type on one game are allowed.
 
 ## Dashboard
 

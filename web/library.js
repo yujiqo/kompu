@@ -32,19 +32,7 @@
     img.loading = "lazy";
     img.width = 200;
     img.height = 300;
-    // not every game has a 600x900 poster, so try the header image, then show the title
-    let triedFallback = false;
-    img.addEventListener("error", () => {
-      if (entry.poster_fallback_url && !triedFallback) {
-        triedFallback = true;
-        // the header image is 460x215, keep its ratio
-        img.removeAttribute("height");
-        img.src = entry.poster_fallback_url;
-      } else {
-        img.replaceWith(entry.game_title);
-      }
-    });
-    img.src = entry.poster_url;
+    kompu.loadPoster(img, entry, () => img.replaceWith(entry.game_title));
     return img;
   }
 

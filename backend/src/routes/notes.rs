@@ -36,12 +36,7 @@ pub async fn list(
     user: AuthUser,
     Path(entry_id): Path<i32>,
 ) -> Result<Json<Vec<db::Note>>, AppError> {
-    // api_get_play_sessions returns an empty list for someone else's entry,
-    // get_entry turns that case into a 404
-    let (_, notes) = tokio::try_join!(
-        db::get_entry(&state.pool, user.user_id, entry_id),
-        db::get_play_sessions(&state.pool, user.user_id, entry_id),
-    )?;
+    let notes = db::get_play_sessions(&state.pool, user.user_id, entry_id).await?;
     Ok(Json(notes))
 }
 

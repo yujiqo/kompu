@@ -37,3 +37,43 @@ kompu.api = async function (path, { method = "GET", body } = {}) {
   }
   return res.json();
 };
+
+// not every game has a 600x900 poster, so try the header image, then give up
+kompu.loadPoster = function (img, entry, onFail) {
+  let triedFallback = false;
+  img.addEventListener("error", () => {
+    if (entry.poster_fallback_url && !triedFallback) {
+      triedFallback = true;
+      // the header image is 460x215, keep its ratio
+      img.removeAttribute("height");
+      img.src = entry.poster_fallback_url;
+    } else {
+      onFail();
+    }
+  });
+  img.src = entry.poster_url;
+};
+
+// Complete and Drop buttons for an active goal, with a place for the error
+kompu.goalActions = function (goal, onDone) {
+  const message = document.createElement("strong");
+  message.hidden = true;
+  const nodes = [];
+  for (const [action, label] of [["complete", "Complete"], ["drop", "Drop"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", async () => {
+      try {
+        await kompu.api(`/api/goals/${goal.goal_id}/${action}`, { method: "POST" });
+        await onDone();
+      } catch (err) {
+        message.textContent = err.message;
+        message.hidden = false;
+      }
+    });
+    nodes.push(" ", button);
+  }
+  nodes.push(" ", message);
+  return nodes;
+};

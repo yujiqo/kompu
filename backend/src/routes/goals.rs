@@ -34,14 +34,6 @@ fn validate_goal<'a>(goal_type: &str, title: Option<&'a str>) -> Result<Option<&
     Ok(title)
 }
 
-/// the write routines return only the id, the response is the full goal
-fn find_goal(goals: Vec<db::Goal>, goal_id: i32) -> Result<db::Goal, AppError> {
-    goals
-        .into_iter()
-        .find(|goal| goal.goal_id == goal_id)
-        .ok_or_else(|| AppError::Internal(format!("goal {goal_id} missing after a write")))
-}
-
 #[derive(Deserialize)]
 pub struct GoalFilter {
     status: Option<String>,
@@ -72,12 +64,7 @@ pub async fn list_for_entry(
     user: AuthUser,
     Path(entry_id): Path<i32>,
 ) -> Result<Json<Vec<db::Goal>>, AppError> {
-    // api_get_goals returns an empty list for someone else's entry,
-    // get_entry turns that case into a 404
-    let (_, goals) = tokio::try_join!(
-        db::get_entry(&state.pool, user.user_id, entry_id),
-        db::get_goals(&state.pool, user.user_id, Some(entry_id)),
-    )?;
+    let goals = db::get_goals(&state.pool, user.user_id, Some(entry_id)).await?;
     Ok(Json(goals))
 }
 
@@ -97,8 +84,8 @@ pub async fn create(
     let title = validate_goal(&body.goal_type, body.title.as_deref())?;
     let goal_id =
         db::create_goal(&state.pool, user.user_id, entry_id, &body.goal_type, title).await?;
-    let goals = db::get_goals(&state.pool, user.user_id, Some(entry_id)).await?;
-    Ok((StatusCode::CREATED, Json(find_goal(goals, goal_id)?)))
+    let goal = db::get_goal(&state.pool, user.user_id, goal_id).await?;
+    Ok((StatusCode::CREATED, Json(goal)))
 }
 
 pub async fn complete(
@@ -107,8 +94,8 @@ pub async fn complete(
     Path(goal_id): Path<i32>,
 ) -> Result<Json<db::Goal>, AppError> {
     db::complete_goal(&state.pool, user.user_id, goal_id).await?;
-    let goals = db::get_goals(&state.pool, user.user_id, None).await?;
-    Ok(Json(find_goal(goals, goal_id)?))
+    let goal = db::get_goal(&state.pool, user.user_id, goal_id).await?;
+    Ok(Json(goal))
 }
 
 pub async fn drop(
@@ -117,8 +104,8 @@ pub async fn drop(
     Path(goal_id): Path<i32>,
 ) -> Result<Json<db::Goal>, AppError> {
     db::drop_goal(&state.pool, user.user_id, goal_id).await?;
-    let goals = db::get_goals(&state.pool, user.user_id, None).await?;
-    Ok(Json(find_goal(goals, goal_id)?))
+    let goal = db::get_goal(&state.pool, user.user_id, goal_id).await?;
+    Ok(Json(goal))
 }
 
 #[cfg(test)]

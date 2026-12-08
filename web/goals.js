@@ -35,24 +35,7 @@
     }
 
     if (goal.status === "active") {
-      const message = document.createElement("strong");
-      message.hidden = true;
-      for (const action of ["complete", "drop"]) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = action === "complete" ? "Complete" : "Drop";
-        b.addEventListener("click", async () => {
-          try {
-            await kompu.api(`/api/goals/${goal.goal_id}/${action}`, { method: "POST" });
-            await load();
-          } catch (err) {
-            message.textContent = err.message;
-            message.hidden = false;
-          }
-        });
-        li.append(" ", b);
-      }
-      li.append(" ", message);
+      li.append(...kompu.goalActions(goal, load));
     }
     return li;
   }

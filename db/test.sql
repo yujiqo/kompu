@@ -280,12 +280,6 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM api_get_user(v_user_id)) THEN
         RAISE EXCEPTION 'api_get_user returned no row';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM api_get_game(v_game_id)) THEN
-        RAISE EXCEPTION 'api_get_game returned no row';
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM api_get_game_catalog() WHERE id = v_game_id) THEN
-        RAISE EXCEPTION 'api_get_game_catalog omitted the test game';
-    END IF;
     IF NOT EXISTS (SELECT 1 FROM api_get_library(v_user_id) WHERE entry_id = v_entry_id) THEN
         RAISE EXCEPTION 'api_get_library omitted the test entry';
     END IF;
@@ -304,11 +298,46 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM api_get_hours_by_genre(v_user_id)) THEN
         RAISE EXCEPTION 'api_get_hours_by_genre returned no rows';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM api_get_genres()) THEN
-        RAISE EXCEPTION 'api_get_genres returned no rows';
+    IF (SELECT goal_type FROM api_get_goal(v_user_id, (SELECT goal_a_id FROM test_ids))) <> 'complete' THEN
+        RAISE EXCEPTION 'api_get_goal did not return the goal of its owner';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM api_get_platforms()) THEN
-        RAISE EXCEPTION 'api_get_platforms returned no rows';
+
+    BEGIN
+        PERFORM api_get_user(-1);
+        RAISE EXCEPTION 'Expected api_get_user to reject an unknown user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_get_dashboard(-1);
+        RAISE EXCEPTION 'Expected api_get_dashboard to reject an unknown user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_upsert_game(990009, 'Unknown Platform', NULL, NULL, NULL, NULL, ARRAY['Windows', ' Amiga ']);
+        RAISE EXCEPTION 'Expected an unknown platform to be rejected' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN invalid_parameter_value THEN NULL;
+    END;
+END;
+$$;
+
+SELECT api_upsert_game(
+    990003, 'Kompu SQL Genre Reuse', NULL, NULL, NULL,
+    ARRAY[' RPG ', 'Strategy', ''], ARRAY['windows', 'Windows']
+) AS genre_game_id \gset
+DO $$
+DECLARE
+    v_game_id INTEGER := (SELECT id FROM games WHERE steam_app_id = 990003);
+BEGIN
+    IF (SELECT COUNT(*) FROM genres WHERE name = 'RPG') <> 1 THEN
+        RAISE EXCEPTION 'Game upsert created a second RPG genre';
+    END IF;
+    IF (SELECT ROW(array_to_string(genres, ','), array_to_string(platforms, ','))
+        FROM vw_game_catalog WHERE id = v_game_id)
+       IS DISTINCT FROM ROW('RPG,Strategy'::TEXT, 'Windows'::TEXT) THEN
+        RAISE EXCEPTION 'Game upsert did not trim, de-duplicate and match genres and platforms';
     END IF;
 END;
 $$;
@@ -370,18 +399,36 @@ BEGIN
     IF (SELECT status FROM goals WHERE id = v_goal_id) <> 'active' THEN
         RAISE EXCEPTION 'A rejected call still changed the goal of user A';
     END IF;
-    IF EXISTS (SELECT 1 FROM api_get_achievements(v_ids.user_b_id, v_ids.entry_a_id)) THEN
-        RAISE EXCEPTION 'api_get_achievements returned rows for an entry of another user';
-    END IF;
-    IF EXISTS (SELECT 1 FROM api_get_entry(v_ids.user_b_id, v_ids.entry_a_id)) THEN
-        RAISE EXCEPTION 'api_get_entry returned an entry of another user';
-    END IF;
-    IF EXISTS (SELECT 1 FROM api_get_play_sessions(v_ids.user_b_id, v_ids.entry_a_id)) THEN
-        RAISE EXCEPTION 'api_get_play_sessions returned notes of another user';
-    END IF;
-    IF EXISTS (SELECT 1 FROM api_get_goals(v_ids.user_b_id, v_ids.entry_a_id)) THEN
-        RAISE EXCEPTION 'api_get_goals returned goals of another user';
-    END IF;
+    BEGIN
+        PERFORM api_get_achievements(v_ids.user_b_id, v_ids.entry_a_id);
+        RAISE EXCEPTION 'api_get_achievements read an entry of another user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_get_entry(v_ids.user_b_id, v_ids.entry_a_id);
+        RAISE EXCEPTION 'api_get_entry returned an entry of another user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_get_play_sessions(v_ids.user_b_id, v_ids.entry_a_id);
+        RAISE EXCEPTION 'api_get_play_sessions read an entry of another user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_get_goals(v_ids.user_b_id, v_ids.entry_a_id);
+        RAISE EXCEPTION 'api_get_goals read an entry of another user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
+    BEGIN
+        PERFORM api_get_goal(v_ids.user_b_id, v_goal_id);
+        RAISE EXCEPTION 'api_get_goal returned a goal of another user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
     IF (SELECT COUNT(*) FROM api_get_entry(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
         RAISE EXCEPTION 'api_get_entry did not return the entry of its owner';
     END IF;
@@ -521,9 +568,12 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'api_get_play_session did not return the note of its owner';
     END IF;
-    IF EXISTS (SELECT 1 FROM api_get_play_session(v_ids.user_b_id, v_ids.note_id)) THEN
-        RAISE EXCEPTION 'api_get_play_session returned a note of another user';
-    END IF;
+    BEGIN
+        PERFORM api_get_play_session(v_ids.user_b_id, v_ids.note_id);
+        RAISE EXCEPTION 'api_get_play_session returned a note of another user' USING ERRCODE = 'P0001';
+    EXCEPTION
+        WHEN no_data_found THEN NULL;
+    END;
     IF (SELECT COUNT(*) FROM api_get_play_sessions(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
         RAISE EXCEPTION 'Deleting a note did not remove it';
     END IF;
@@ -696,7 +746,7 @@ BEGIN
     v_user_id := api_upsert_user('76561198000000004', 'Database Test D', NULL);
 
     SELECT * INTO v_import FROM api_import_owned_game(v_user_id, 990101, 'Import Unplayed', 0, NULL);
-    IF NOT v_import.is_new OR v_import.previous_last_played_at IS NOT NULL THEN
+    IF NOT v_import.is_new THEN
         RAISE EXCEPTION 'First import was not reported as new';
     END IF;
     IF (SELECT developer IS NOT NULL OR metadata_synced_at IS NOT NULL
@@ -718,9 +768,6 @@ BEGIN
     FROM api_import_owned_game(v_user_id, 990102, 'Import Played', 5.0, '2026-02-10 12:00:00+00');
     IF v_import.is_new THEN
         RAISE EXCEPTION 'Second import was reported as new';
-    END IF;
-    IF v_import.previous_last_played_at IS DISTINCT FROM '2026-01-10 12:00:00+00'::TIMESTAMPTZ THEN
-        RAISE EXCEPTION 'Second import returned previous_last_played_at %', v_import.previous_last_played_at;
     END IF;
     IF (SELECT ROW(status, hours_played, last_played_at)
         FROM library_entries WHERE id = v_import.entry_id)

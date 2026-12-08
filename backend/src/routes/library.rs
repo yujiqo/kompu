@@ -118,12 +118,7 @@ pub async fn achievements(
     user: AuthUser,
     Path(entry_id): Path<i32>,
 ) -> Result<Json<Vec<db::Achievement>>, AppError> {
-    // api_get_achievements returns an empty list for someone else's entry,
-    // get_entry turns that case into a 404
-    let (_, achievements) = tokio::try_join!(
-        db::get_entry(&state.pool, user.user_id, entry_id),
-        db::get_achievements(&state.pool, user.user_id, entry_id),
-    )?;
+    let achievements = db::get_achievements(&state.pool, user.user_id, entry_id).await?;
     Ok(Json(achievements))
 }
 

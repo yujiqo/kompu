@@ -75,18 +75,7 @@
     if (!entry.poster_url) {
       return;
     }
-    // same fallback as the library: poster, then header image, then nothing
-    let triedFallback = false;
-    poster.addEventListener("error", () => {
-      if (entry.poster_fallback_url && !triedFallback) {
-        triedFallback = true;
-        poster.removeAttribute("height");
-        poster.src = entry.poster_fallback_url;
-      } else {
-        poster.hidden = true;
-      }
-    });
-    poster.src = entry.poster_url;
+    kompu.loadPoster(poster, entry, () => (poster.hidden = true));
     poster.hidden = false;
   }
 
@@ -128,18 +117,8 @@
     li.append(text);
 
     if (goal.status === "active") {
-      const message = document.createElement("strong");
-      message.hidden = true;
-      const act = (action) => async () => {
-        try {
-          await kompu.api(`/api/goals/${goal.goal_id}/${action}`, { method: "POST" });
-          // completing a beat or complete goal changes the game's status
-          await Promise.all([loadGoals(), loadEntry()]);
-        } catch (err) {
-          showMessage(message, err.message);
-        }
-      };
-      li.append(" ", button("Complete", act("complete")), " ", button("Drop", act("drop")), " ", message);
+      // completing a beat or complete goal changes the game's status
+      li.append(...kompu.goalActions(goal, () => Promise.all([loadGoals(), loadEntry()])));
     }
     return li;
   }

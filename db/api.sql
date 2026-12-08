@@ -51,15 +51,13 @@ CREATE VIEW vw_achievement_progress AS
 SELECT
     le.user_id,
     le.game_id,
-    g.title AS game_title,
     COUNT(a.id)::BIGINT AS achievements_total,
     COUNT(ua.achievement_id)::BIGINT AS achievements_unlocked,
     COALESCE(ROUND(100.0 * COUNT(ua.achievement_id) / NULLIF(COUNT(a.id), 0), 1), 0::NUMERIC) AS achievement_percent
 FROM library_entries le
-JOIN games g ON g.id = le.game_id
 LEFT JOIN achievements a ON a.game_id = le.game_id
 LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = le.user_id
-GROUP BY le.user_id, le.game_id, g.title;
+GROUP BY le.user_id, le.game_id;
 
 CREATE VIEW vw_goal_progress AS
 SELECT
@@ -76,21 +74,13 @@ SELECT
     gl.achieved_at,
     le.status AS library_status,
     le.hours_played,
-    ap.achievements_total,
-    ap.achievements_unlocked,
-    ap.achievement_percent
+    COALESCE(ap.achievements_total, 0) AS achievements_total,
+    COALESCE(ap.achievements_unlocked, 0) AS achievements_unlocked,
+    COALESCE(ap.achievement_percent, 0) AS achievement_percent
 FROM goals gl
 JOIN games g ON g.id = gl.game_id
 LEFT JOIN library_entries le ON le.user_id = gl.user_id AND le.game_id = gl.game_id
-LEFT JOIN LATERAL (
-    SELECT
-        COUNT(a.id)::BIGINT AS achievements_total,
-        COUNT(ua.achievement_id)::BIGINT AS achievements_unlocked,
-        COALESCE(ROUND(100.0 * COUNT(ua.achievement_id) / NULLIF(COUNT(a.id), 0), 1), 0::NUMERIC) AS achievement_percent
-    FROM achievements a
-    LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = gl.user_id
-    WHERE a.game_id = gl.game_id
-) ap ON true;
+LEFT JOIN vw_achievement_progress ap ON ap.user_id = gl.user_id AND ap.game_id = gl.game_id;
 
 CREATE VIEW vw_hours_by_genre AS
 SELECT
@@ -120,14 +110,11 @@ WITH library_stats AS (
     GROUP BY u.id
 ), achievement_stats AS (
     SELECT
-        u.id AS user_id,
-        COUNT(a.id)::BIGINT AS achievements_total,
-        COUNT(ua.achievement_id)::BIGINT AS achievements_unlocked
-    FROM users u
-    LEFT JOIN library_entries le ON le.user_id = u.id
-    LEFT JOIN achievements a ON a.game_id = le.game_id
-    LEFT JOIN user_achievements ua ON ua.user_id = u.id AND ua.achievement_id = a.id
-    GROUP BY u.id
+        user_id,
+        SUM(achievements_total)::BIGINT AS achievements_total,
+        SUM(achievements_unlocked)::BIGINT AS achievements_unlocked
+    FROM vw_achievement_progress
+    GROUP BY user_id
 )
 SELECT
     u.id AS user_id,
@@ -139,12 +126,12 @@ SELECT
     ls.games_completed,
     ls.games_dropped,
     ls.hours_total,
-    ast.achievements_total,
-    ast.achievements_unlocked,
+    COALESCE(ast.achievements_total, 0) AS achievements_total,
+    COALESCE(ast.achievements_unlocked, 0) AS achievements_unlocked,
     COALESCE(ROUND(100.0 * ast.achievements_unlocked / NULLIF(ast.achievements_total, 0), 1), 0::NUMERIC) AS achievement_percent
 FROM users u
 JOIN library_stats ls ON ls.user_id = u.id
-JOIN achievement_stats ast ON ast.user_id = u.id;
+LEFT JOIN achievement_stats ast ON ast.user_id = u.id;
 
 -----------------------
 -- trigger functions --
@@ -243,39 +230,19 @@ RETURNS TABLE (
     created_at TIMESTAMPTZ,
     steam_synced_at TIMESTAMPTZ
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
+BEGIN
+    RETURN QUERY
     SELECT u.id, u.display_name, u.avatar_url, u.steam_id,
            u.created_at, u.steam_synced_at
     FROM users u
     WHERE u.id = p_user_id;
-$$;
 
-CREATE OR REPLACE FUNCTION api_upsert_genres(p_names TEXT[])
-RETURNS TABLE (genre_id INTEGER, name TEXT)
-LANGUAGE plpgsql
-AS $$
-DECLARE
-    v_name TEXT;
-BEGIN
-    FOR v_name IN
-        SELECT DISTINCT BTRIM(x)
-        FROM unnest(COALESCE(p_names, ARRAY[]::TEXT[])) AS input(x)
-        WHERE BTRIM(x) <> ''
-        ORDER BY BTRIM(x)
-    LOOP
-        INSERT INTO genres (name)
-        VALUES (v_name)
-        ON CONFLICT ON CONSTRAINT uq_genre_name DO NOTHING;
-
-        SELECT g.id, g.name
-        INTO genre_id, name
-        FROM genres g
-        WHERE g.name = v_name;
-
-        RETURN NEXT;
-    END LOOP;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'User % not found', p_user_id USING ERRCODE = 'P0002';
+    END IF;
 END;
 $$;
 
@@ -293,9 +260,7 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     v_game_id INTEGER;
-    v_genre_id INTEGER;
-    v_platform_id INTEGER;
-    v_name TEXT;
+    v_unknown_platform TEXT;
 BEGIN
     IF NULLIF(BTRIM(p_title), '') IS NULL THEN
         RAISE EXCEPTION 'title must not be empty' USING ERRCODE = '22023';
@@ -321,39 +286,26 @@ BEGIN
     RETURNING g.id INTO v_game_id;
 
     DELETE FROM game_genres WHERE game_id = v_game_id;
-    FOR v_name IN
-        SELECT DISTINCT BTRIM(x)
-        FROM unnest(COALESCE(p_genres, ARRAY[]::TEXT[])) AS input(x)
-        WHERE BTRIM(x) <> ''
-        ORDER BY BTRIM(x)
-    LOOP
-        SELECT u.genre_id INTO v_genre_id
-        FROM api_upsert_genres(ARRAY[v_name]) AS u;
+    INSERT INTO genres (name)
+    SELECT DISTINCT BTRIM(x) FROM unnest(p_genres) AS x
+    WHERE BTRIM(x) <> ''
+    ON CONFLICT ON CONSTRAINT uq_genre_name DO NOTHING;
+    INSERT INTO game_genres (game_id, genre_id)
+    SELECT v_game_id, ge.id FROM genres ge
+    WHERE ge.name IN (SELECT BTRIM(x) FROM unnest(p_genres) AS x);
 
-        INSERT INTO game_genres (game_id, genre_id)
-        VALUES (v_game_id, v_genre_id)
-        ON CONFLICT DO NOTHING;
-    END LOOP;
+    SELECT BTRIM(x) INTO v_unknown_platform FROM unnest(p_platforms) AS x
+    WHERE BTRIM(x) <> ''
+      AND NOT EXISTS (SELECT 1 FROM platforms p WHERE LOWER(p.name) = LOWER(BTRIM(x)))
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'Unknown platform: %', v_unknown_platform USING ERRCODE = '22023';
+    END IF;
 
     DELETE FROM game_platforms WHERE game_id = v_game_id;
-    FOR v_name IN
-        SELECT DISTINCT BTRIM(x)
-        FROM unnest(COALESCE(p_platforms, ARRAY[]::TEXT[])) AS input(x)
-        WHERE BTRIM(x) <> ''
-        ORDER BY BTRIM(x)
-    LOOP
-        SELECT p.id INTO v_platform_id
-        FROM platforms p
-        WHERE LOWER(p.name) = LOWER(v_name);
-
-        IF NOT FOUND THEN
-            RAISE EXCEPTION 'Unknown platform: %', v_name USING ERRCODE = '22023';
-        END IF;
-
-        INSERT INTO game_platforms (game_id, platform_id)
-        VALUES (v_game_id, v_platform_id)
-        ON CONFLICT DO NOTHING;
-    END LOOP;
+    INSERT INTO game_platforms (game_id, platform_id)
+    SELECT v_game_id, p.id FROM platforms p
+    WHERE LOWER(p.name) IN (SELECT LOWER(BTRIM(x)) FROM unnest(p_platforms) AS x);
 
     RETURN v_game_id;
 END;
@@ -423,8 +375,7 @@ CREATE OR REPLACE FUNCTION api_import_owned_game(
 RETURNS TABLE (
     game_id INTEGER,
     entry_id INTEGER,
-    is_new BOOLEAN,
-    previous_last_played_at TIMESTAMPTZ
+    is_new BOOLEAN
 )
 LANGUAGE plpgsql
 AS $$
@@ -432,7 +383,6 @@ DECLARE
     v_game_id INTEGER;
     v_entry_id INTEGER;
     v_is_new BOOLEAN;
-    v_previous_last_played_at TIMESTAMPTZ;
 BEGIN
     IF p_steam_app_id IS NULL THEN
         RAISE EXCEPTION 'steam_app_id must not be null' USING ERRCODE = '22023';
@@ -461,10 +411,10 @@ BEGIN
         SELECT g.id INTO v_game_id FROM games g WHERE g.steam_app_id = p_steam_app_id;
     END IF;
 
-    SELECT le.last_played_at INTO v_previous_last_played_at
-    FROM library_entries le
-    WHERE le.user_id = p_user_id AND le.game_id = v_game_id;
-    v_is_new := NOT FOUND;
+    v_is_new := NOT EXISTS (
+        SELECT 1 FROM library_entries le
+        WHERE le.user_id = p_user_id AND le.game_id = v_game_id
+    );
 
     -- status is only picked for a new entry, after that the user and achievement sync own it
     INSERT INTO library_entries AS le (user_id, game_id, status, hours_played, last_played_at)
@@ -483,7 +433,6 @@ BEGIN
     game_id := v_game_id;
     entry_id := v_entry_id;
     is_new := v_is_new;
-    previous_last_played_at := v_previous_last_played_at;
     RETURN NEXT;
 END;
 $$;
@@ -627,29 +576,21 @@ BEGIN
           WHERE e.value->>'api_name' = a.api_name
       );
 
-    WITH counts AS (
-        SELECT
-            le.id AS entry_id,
-            COUNT(a.id)::BIGINT AS total,
-            COUNT(ua.achievement_id)::BIGINT AS unlocked
+    WITH wanted AS (
+        SELECT le.id AS entry_id, CASE
+            WHEN ap.achievements_total > 0
+                 AND ap.achievements_unlocked = ap.achievements_total THEN 'completed'
+            WHEN le.status = 'completed' THEN 'beaten'
+            ELSE le.status
+        END AS status
         FROM library_entries le
-        LEFT JOIN achievements a ON a.game_id = le.game_id
-        LEFT JOIN user_achievements ua ON ua.user_id = le.user_id AND ua.achievement_id = a.id
+        JOIN vw_achievement_progress ap ON ap.user_id = le.user_id AND ap.game_id = le.game_id
         WHERE le.game_id = p_game_id
-        GROUP BY le.id
     )
     UPDATE library_entries le
-    SET status = CASE
-        WHEN c.total > 0 AND c.unlocked = c.total THEN 'completed'
-        WHEN le.status = 'completed' THEN 'beaten'
-        ELSE le.status
-    END
-    FROM counts c
-    WHERE le.id = c.entry_id
-      AND (
-          (c.total > 0 AND c.unlocked = c.total AND le.status <> 'completed')
-          OR (le.status = 'completed' AND (c.total = 0 OR c.unlocked < c.total))
-      );
+    SET status = w.status
+    FROM wanted w
+    WHERE le.id = w.entry_id AND le.status <> w.status;
 
     UPDATE goals gl
     SET status = 'achieved', achieved_at = now()
@@ -972,38 +913,6 @@ $$;
 -- API read functions --
 -------------------------
 
-CREATE OR REPLACE FUNCTION api_get_game_catalog()
-RETURNS SETOF vw_game_catalog
-LANGUAGE sql
-STABLE
-AS $$
-    SELECT * FROM vw_game_catalog ORDER BY title;
-$$;
-
-CREATE OR REPLACE FUNCTION api_get_game(p_game_id INTEGER)
-RETURNS SETOF vw_game_catalog
-LANGUAGE sql
-STABLE
-AS $$
-    SELECT * FROM vw_game_catalog WHERE id = p_game_id;
-$$;
-
-CREATE OR REPLACE FUNCTION api_get_genres()
-RETURNS TABLE (id INTEGER, name TEXT)
-LANGUAGE sql
-STABLE
-AS $$
-    SELECT g.id, g.name FROM genres g ORDER BY g.name;
-$$;
-
-CREATE OR REPLACE FUNCTION api_get_platforms()
-RETURNS TABLE (id INTEGER, name TEXT)
-LANGUAGE sql
-STABLE
-AS $$
-    SELECT p.id, p.name FROM platforms p ORDER BY p.name;
-$$;
-
 CREATE OR REPLACE FUNCTION api_get_library(
     p_user_id INTEGER,
     p_status TEXT DEFAULT NULL
@@ -1024,12 +933,18 @@ CREATE OR REPLACE FUNCTION api_get_entry(
     p_entry_id INTEGER
 )
 RETURNS SETOF vw_library_entries
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
-    SELECT *
-    FROM vw_library_entries
-    WHERE user_id = p_user_id AND entry_id = p_entry_id;
+BEGIN
+    RETURN QUERY
+    SELECT * FROM vw_library_entries le
+    WHERE le.user_id = p_user_id AND le.entry_id = p_entry_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Library entry % not found', p_entry_id USING ERRCODE = 'P0002';
+    END IF;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_achievements(
@@ -1048,9 +963,17 @@ RETURNS TABLE (
     unlocked BOOLEAN,
     unlocked_at TIMESTAMPTZ
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
+BEGIN
+    PERFORM 1 FROM library_entries le
+    WHERE le.id = p_entry_id AND le.user_id = p_user_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Library entry % not found', p_entry_id USING ERRCODE = 'P0002';
+    END IF;
+
+    RETURN QUERY
     SELECT
         a.id,
         a.game_id,
@@ -1067,6 +990,7 @@ AS $$
     LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = le.user_id
     WHERE le.id = p_entry_id AND le.user_id = p_user_id
     ORDER BY a.id;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_play_sessions(
@@ -1082,15 +1006,24 @@ RETURNS TABLE (
     created_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
+BEGIN
+    PERFORM 1 FROM library_entries le
+    WHERE le.id = p_entry_id AND le.user_id = p_user_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Library entry % not found', p_entry_id USING ERRCODE = 'P0002';
+    END IF;
+
+    RETURN QUERY
     SELECT ps.id, ps.entry_id, le.game_id, g.title, ps.notes, ps.created_at, ps.updated_at
     FROM play_sessions ps
     JOIN library_entries le ON le.id = ps.entry_id
     JOIN games g ON g.id = le.game_id
     WHERE le.user_id = p_user_id AND le.id = p_entry_id
     ORDER BY ps.created_at DESC, ps.id DESC;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_play_session(
@@ -1106,14 +1039,21 @@ RETURNS TABLE (
     created_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
+BEGIN
+    RETURN QUERY
     SELECT ps.id, ps.entry_id, le.game_id, g.title, ps.notes, ps.created_at, ps.updated_at
     FROM play_sessions ps
     JOIN library_entries le ON le.id = ps.entry_id
     JOIN games g ON g.id = le.game_id
     WHERE le.user_id = p_user_id AND ps.id = p_session_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Note % not found', p_session_id USING ERRCODE = 'P0002';
+    END IF;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_goals(
@@ -1121,14 +1061,43 @@ CREATE OR REPLACE FUNCTION api_get_goals(
     p_entry_id INTEGER DEFAULT NULL
 )
 RETURNS SETOF vw_goal_progress
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
-    SELECT *
-    FROM vw_goal_progress
-    WHERE user_id = p_user_id
-      AND (p_entry_id IS NULL OR entry_id = p_entry_id)
-    ORDER BY created_at DESC, goal_id DESC;
+BEGIN
+    IF p_entry_id IS NOT NULL THEN
+        PERFORM 1 FROM library_entries le
+        WHERE le.id = p_entry_id AND le.user_id = p_user_id;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Library entry % not found', p_entry_id USING ERRCODE = 'P0002';
+        END IF;
+    END IF;
+
+    RETURN QUERY
+    SELECT * FROM vw_goal_progress gp
+    WHERE gp.user_id = p_user_id
+      AND (p_entry_id IS NULL OR gp.entry_id = p_entry_id)
+    ORDER BY gp.created_at DESC, gp.goal_id DESC;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION api_get_goal(
+    p_user_id INTEGER,
+    p_goal_id INTEGER
+)
+RETURNS SETOF vw_goal_progress
+LANGUAGE plpgsql
+STABLE
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT * FROM vw_goal_progress gp
+    WHERE gp.user_id = p_user_id AND gp.goal_id = p_goal_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Goal % not found', p_goal_id USING ERRCODE = 'P0002';
+    END IF;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_goals_achieved_by_month(p_user_id INTEGER)
@@ -1145,10 +1114,17 @@ $$;
 
 CREATE OR REPLACE FUNCTION api_get_dashboard(p_user_id INTEGER)
 RETURNS SETOF vw_user_dashboard
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 AS $$
-    SELECT * FROM vw_user_dashboard WHERE user_id = p_user_id;
+BEGIN
+    RETURN QUERY
+    SELECT * FROM vw_user_dashboard ud WHERE ud.user_id = p_user_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'User % not found', p_user_id USING ERRCODE = 'P0002';
+    END IF;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_games_missing_metadata(p_user_id INTEGER)

@@ -49,10 +49,9 @@ pub async fn upsert_user(
 pub async fn get_user(pool: &PgPool, user_id: i32) -> Result<User, AppError> {
     let user = sqlx::query_as::<_, User>("SELECT * FROM api_get_user($1)")
         .bind(user_id)
-        .fetch_optional(pool)
+        .fetch_one(pool)
         .await?;
-    // api_get_user returns no row instead of raising P0002
-    user.ok_or_else(|| AppError::NotFound(format!("User {user_id} not found")))
+    Ok(user)
 }
 
 pub async fn create_session(
@@ -252,15 +251,11 @@ pub async fn get_library(
     user_id: i32,
     status: Option<&str>,
 ) -> Result<Vec<LibraryEntry>, AppError> {
-    let entries = sqlx::query_as::<_, LibraryEntry>(
-        "SELECT entry_id, game_id, steam_app_id, poster_path, header_path, game_title, \
-         developer, release_date, release_date_raw, genres, platforms, status, hours_played, \
-         last_played_at, created_at, beaten_at, completed_at FROM api_get_library($1, $2)",
-    )
-    .bind(user_id)
-    .bind(status)
-    .fetch_all(pool)
-    .await?;
+    let entries = sqlx::query_as::<_, LibraryEntry>("SELECT * FROM api_get_library($1, $2)")
+        .bind(user_id)
+        .bind(status)
+        .fetch_all(pool)
+        .await?;
     Ok(entries)
 }
 
@@ -269,17 +264,12 @@ pub async fn get_entry(
     user_id: i32,
     entry_id: i32,
 ) -> Result<LibraryEntry, AppError> {
-    let entry = sqlx::query_as::<_, LibraryEntry>(
-        "SELECT entry_id, game_id, steam_app_id, poster_path, header_path, game_title, \
-         developer, release_date, release_date_raw, genres, platforms, status, hours_played, \
-         last_played_at, created_at, beaten_at, completed_at FROM api_get_entry($1, $2)",
-    )
-    .bind(user_id)
-    .bind(entry_id)
-    .fetch_optional(pool)
-    .await?;
-    // api_get_entry returns no row instead of raising P0002
-    entry.ok_or_else(|| AppError::NotFound(format!("Library entry {entry_id} not found")))
+    let entry = sqlx::query_as::<_, LibraryEntry>("SELECT * FROM api_get_entry($1, $2)")
+        .bind(user_id)
+        .bind(entry_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(entry)
 }
 
 pub async fn set_library_status(
@@ -356,10 +346,9 @@ pub async fn get_play_session(pool: &PgPool, user_id: i32, id: i32) -> Result<No
     )
     .bind(user_id)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await?;
-    // api_get_play_session returns no row instead of raising P0002
-    note.ok_or_else(|| AppError::NotFound(format!("Note {id} not found")))
+    Ok(note)
 }
 
 pub async fn add_play_session(
@@ -425,16 +414,21 @@ pub async fn get_goals(
     user_id: i32,
     entry_id: Option<i32>,
 ) -> Result<Vec<Goal>, AppError> {
-    let goals = sqlx::query_as::<_, Goal>(
-        "SELECT goal_id, entry_id, game_id, steam_app_id, game_title, goal_type, title, status, \
-         created_at, achieved_at, library_status, hours_played, achievements_total, \
-         achievements_unlocked, achievement_percent FROM api_get_goals($1, $2)",
-    )
-    .bind(user_id)
-    .bind(entry_id)
-    .fetch_all(pool)
-    .await?;
+    let goals = sqlx::query_as::<_, Goal>("SELECT * FROM api_get_goals($1, $2)")
+        .bind(user_id)
+        .bind(entry_id)
+        .fetch_all(pool)
+        .await?;
     Ok(goals)
+}
+
+pub async fn get_goal(pool: &PgPool, user_id: i32, goal_id: i32) -> Result<Goal, AppError> {
+    let goal = sqlx::query_as::<_, Goal>("SELECT * FROM api_get_goal($1, $2)")
+        .bind(user_id)
+        .bind(goal_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(goal)
 }
 
 pub async fn create_goal(
@@ -493,10 +487,9 @@ pub async fn get_dashboard(pool: &PgPool, user_id: i32) -> Result<DashboardTotal
          achievement_percent FROM api_get_dashboard($1)",
     )
     .bind(user_id)
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await?;
-    // api_get_dashboard returns no row instead of raising P0002
-    totals.ok_or_else(|| AppError::NotFound(format!("User {user_id} not found")))
+    Ok(totals)
 }
 
 #[derive(Serialize, sqlx::FromRow)]

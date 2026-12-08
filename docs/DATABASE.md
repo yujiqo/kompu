@@ -200,9 +200,11 @@ The views and callable routines are defined in `api.sql`.
 ### Ownership
 
 Every user-scoped routine takes `p_user_id` and only reads or changes that
-user's rows. When a write routine finds no matching row, it raises `P0002`
+user's rows. When a routine finds no matching row, it raises `P0002`
 with the same message whether the row is missing or belongs to another user,
-for example `Library entry 5 not found`. Read routines return no rows instead.
+for example `Library entry 5 not found`. Read routines for a single row raise
+it when the row isn't the user's, and list routines for one entry raise it
+when the entry isn't the user's. A list that is only empty returns no rows.
 
 ### Views
 
@@ -212,19 +214,19 @@ for example `Library entry 5 not found`. Read routines return no rows instead.
 - `vw_achievement_progress`: total and unlocked achievements per user and
   game, with the achievement percentage.
 - `vw_goal_progress`: goals with their `entry_id`, `steam_app_id`, `title`,
-  `created_at`, and `achieved_at`, joined with library and achievement progress.
+  `created_at`, and `achieved_at`, joined with the library entry and
+  `vw_achievement_progress` (zero counts when the entry is gone).
 - `vw_hours_by_genre`: game counts and cached Steam hours grouped by genre.
 - `vw_user_dashboard`: library counts, cached hours, and achievement totals
-  per user.
+  per user. The achievement totals are sums of `vw_achievement_progress`.
 
 ### Write routines
 
 | Routine                                                      | Purpose                                                                                                                                                   |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `api_upsert_user(steam_id, display_name, avatar_url)`        | Creates or refreshes a Steam user and returns the user ID.                                                                                                |
-| `api_upsert_genres(names[])`                                 | Inserts missing genres and returns their IDs and names.                                                                                                   |
-| `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, sets `metadata_synced_at`, then replaces its genre and platform links from the supplied arrays. A blank developer is stored as null. Returns the game ID. |
-| `api_import_owned_game(user_id, steam_app_id, title, hours, last_played_at)` | Imports one `GetOwnedGames` item, see below. Returns `(game_id, entry_id, is_new, previous_last_played_at)`.                              |
+| `api_upsert_game(...)`                                       | Inserts or refreshes game metadata, sets `metadata_synced_at`, then replaces its genre and platform links from the supplied arrays. Names are trimmed and blanks skipped. Missing genres are created; an unknown platform (matched case-insensitively) fails with `22023`. A blank developer is stored as null. Returns the game ID. |
+| `api_import_owned_game(user_id, steam_app_id, title, hours, last_played_at)` | Imports one `GetOwnedGames` item, see below. Returns `(game_id, entry_id, is_new)`.                              |
 | `api_mark_user_synced(user_id)`                              | Sets `users.steam_synced_at = now()` and returns it.                                                                                                     |
 | `api_set_game_assets(steam_app_id, poster_path, header_path)` | Stores the image paths of a game. Blank paths are stored as null. Raises `P0002` for an unknown `steam_app_id`. |
 | `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID. Only tests use it; the backend imports through `api_import_owned_game`. |
@@ -243,9 +245,7 @@ game with only `steam_app_id` and `title`, or updates only the title of an
 existing game, so metadata from `api_upsert_game` is kept. It creates the entry
 with the auto-status rule above, or updates only `hours_played` and
 `last_played_at` of an existing one. `is_new` is true when the entry was
-created by this call. `previous_last_played_at` is the entry's
-`last_played_at` before the call, which sync compares with the previous sync
-time. The auto-status uses the hours as given, before they are rounded to one
+created by this call. The auto-status uses the hours as given, before they are rounded to one
 decimal, so a game played for 1 minute starts as `playing` with 0.0 hours.
 
 `api_complete_goal` raises `23514` when the goal is not active. A `complete`
@@ -275,24 +275,22 @@ caller can control the transaction and roll it back if needed.
 
 ### Read routines
 
-- `api_get_user(user_id)`
-- `api_get_game_catalog()`
-- `api_get_game(game_id)`
-- `api_get_genres()`
-- `api_get_platforms()`
+Every routine marked "raises" raises `P0002` as described under ownership.
+
+- `api_get_user(user_id)`: one row, raises.
 - `api_get_library(user_id, status)`: `status` is optional. Ordered by
   `last_played_at` newest first, never played games last, then by title.
-- `api_get_entry(user_id, entry_id)`: one row or none.
+- `api_get_entry(user_id, entry_id)`: one row, raises.
 - `api_get_achievements(user_id, entry_id)`: the game's achievements with icon
-  URLs and the user's unlocks. No rows if the entry isn't the user's.
-- `api_get_play_sessions(user_id, entry_id)`: includes `updated_at`.
-- `api_get_play_session(user_id, id)`: one note with the same columns, or no
-  row if it isn't the user's.
-- `api_get_goals(user_id, entry_id)`: `entry_id` is optional. Newest first by
-  `created_at`, then goal ID.
+  URLs and the user's unlocks. Raises.
+- `api_get_play_sessions(user_id, entry_id)`: includes `updated_at`. Raises.
+- `api_get_play_session(user_id, id)`: one note with the same columns, raises.
+- `api_get_goals(user_id, entry_id)`: `entry_id` is optional and raises when
+  given. Newest first by `created_at`, then goal ID.
+- `api_get_goal(user_id, goal_id)`: one row of `vw_goal_progress`, raises.
 - `api_get_goals_achieved_by_month(user_id)`: `(month, achieved)` with months as
   `YYYY-MM`, only achieved goals, ordered by month.
-- `api_get_dashboard(user_id)`
+- `api_get_dashboard(user_id)`: one row, raises.
 - `api_get_hours_by_genre(user_id)`
 - `api_get_games_missing_metadata(user_id)`: `(game_id, steam_app_id, title)`
   for games in the user's library with no metadata yet, most played first.
