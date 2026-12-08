@@ -80,7 +80,7 @@ The stream stays open with keep-alive comments. When no run is active it sends `
 
 | Method and path | DB | Input | Output |
 | --- | --- | --- | --- |
-| `GET /api/library` | `api_get_library(user_id, status)` | query `status` (optional, one of the five statuses) | `[LibraryEntry]`, playing first, then backlog, beaten, completed, dropped |
+| `GET /api/library` | `api_get_library(user_id, status)` | query `status` (optional, one of the five statuses) | `[LibraryEntry]`, last played first, never played games last, ties by title |
 | `GET /api/library/{entry_id}` | `api_get_entry(user_id, entry_id)` | none | `LibraryEntry` |
 | `PATCH /api/library/{entry_id}` | `api_set_library_status(user_id, entry_id, status)` | `{"status": "beaten"}`, one of the five statuses | `LibraryEntry` (re-read with `api_get_entry`) |
 | `GET /api/library/{entry_id}/achievements` | `api_get_achievements(user_id, entry_id)` | none | `[{achievement_id, api_name, name|null, description|null, hidden, icon_url|null, icon_gray_url|null, unlocked, unlocked_at|null}]` |

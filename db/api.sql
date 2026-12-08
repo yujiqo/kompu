@@ -1016,13 +1016,7 @@ AS $$
     FROM vw_library_entries
     WHERE user_id = p_user_id
       AND (p_status IS NULL OR status = p_status)
-    ORDER BY CASE status
-        WHEN 'playing' THEN 0
-        WHEN 'backlog' THEN 1
-        WHEN 'beaten' THEN 2
-        WHEN 'completed' THEN 3
-        ELSE 4
-    END, created_at DESC;
+    ORDER BY last_played_at DESC NULLS LAST, game_title;
 $$;
 
 CREATE OR REPLACE FUNCTION api_get_entry(

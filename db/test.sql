@@ -727,6 +727,9 @@ BEGIN
        IS DISTINCT FROM ROW('dropped'::TEXT, 5.0::NUMERIC(7, 1), '2026-02-10 12:00:00+00'::TIMESTAMPTZ) THEN
         RAISE EXCEPTION 'Second import did not update hours and last_played_at or changed the status';
     END IF;
+    IF (SELECT game_title FROM api_get_library(v_user_id) LIMIT 1) <> 'Import Played' THEN
+        RAISE EXCEPTION 'api_get_library did not put the last played game first';
+    END IF;
 
     v_meta_game_id := api_upsert_game(
         990103, 'Import Meta', 'Meta Studio', DATE '2024-05-01', '1 May, 2024',

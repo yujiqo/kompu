@@ -246,7 +246,8 @@ caller can control the transaction and roll it back if needed.
 - `api_get_game(game_id)`
 - `api_get_genres()`
 - `api_get_platforms()`
-- `api_get_library(user_id, status)`: `status` is optional.
+- `api_get_library(user_id, status)`: `status` is optional. Ordered by
+  `last_played_at` newest first, never played games last, then by title.
 - `api_get_entry(user_id, entry_id)`: one row or none.
 - `api_get_achievements(user_id, entry_id)`: the game's achievements with icon
   URLs and the user's unlocks. No rows if the entry isn't the user's.
