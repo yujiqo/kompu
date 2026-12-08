@@ -78,6 +78,40 @@ psql -d postgres \
 Run cleanup as a PostgreSQL administrator, connected to a maintenance database
 such as `postgres`. It removes the configured application database and role.
 
+## Backups
+
+`scripts/db-backup.sh` writes a `pg_dump` in custom format to
+`backups/<db>-YYYYMMDD-HHMMSS.dump` (gitignored) and keeps the newest 7 dumps.
+It reads the same `KOMPU_DB_*`, `PGHOST` and `PGPORT` variables as `reset.sh`
+and needs the server to be running. The dump is written to a `.part` file and
+renamed when `pg_dump` succeeds, so a failed run never replaces a good backup.
+
+```sh
+./scripts/db-backup.sh
+```
+
+`scripts/backup-timer.sh` sets up a daily run at 03:00. It writes
+`kompu-backup.service` and `kompu-backup.timer` to `~/.config/systemd/user/`
+with the repo path and the directory of `pg_dump` filled in, then enables the
+timer. `Persistent=true` makes a missed run happen at the next login. A run
+while the database is stopped fails and shows up in the journal:
+
+```sh
+./scripts/backup-timer.sh
+systemctl --user list-timers kompu-backup.timer
+journalctl --user -u kompu-backup.service
+```
+
+To remove it, run `systemctl --user disable --now kompu-backup.timer` and
+delete the two unit files.
+
+To restore a dump into the `kompu` database, replacing what is there:
+
+```sh
+PGPASSWORD=kompu_pass pg_restore -w -h localhost -U kompu -d kompu \
+  --clean --if-exists --no-owner backups/kompu-YYYYMMDD-HHMMSS.dump
+```
+
 ## Schema
 
 The schema has twelve tables:
