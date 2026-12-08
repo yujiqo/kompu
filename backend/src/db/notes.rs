@@ -15,7 +15,7 @@ pub struct Note {
 
 pub async fn get_notes(pool: &PgPool, user_id: i32, entry_id: i32) -> Result<Vec<Note>, AppError> {
     let notes = sqlx::query_as::<_, Note>(
-        "SELECT id, entry_id, notes, created_at, updated_at FROM api_get_play_sessions($1, $2)",
+        "SELECT id, entry_id, notes, created_at, updated_at FROM api_get_notes($1, $2)",
     )
     .bind(user_id)
     .bind(entry_id)
@@ -26,7 +26,7 @@ pub async fn get_notes(pool: &PgPool, user_id: i32, entry_id: i32) -> Result<Vec
 
 pub async fn get_note(pool: &PgPool, user_id: i32, id: i32) -> Result<Note, AppError> {
     let note = sqlx::query_as::<_, Note>(
-        "SELECT id, entry_id, notes, created_at, updated_at FROM api_get_play_session($1, $2)",
+        "SELECT id, entry_id, notes, created_at, updated_at FROM api_get_note($1, $2)",
     )
     .bind(user_id)
     .bind(id)
@@ -41,7 +41,7 @@ pub async fn add_note(
     entry_id: i32,
     notes: &str,
 ) -> Result<i32, AppError> {
-    let id = sqlx::query_scalar("SELECT api_add_play_session($1, $2, $3)")
+    let id = sqlx::query_scalar("SELECT api_add_note($1, $2, $3)")
         .bind(user_id)
         .bind(entry_id)
         .bind(notes)
@@ -56,7 +56,7 @@ pub async fn update_note(
     id: i32,
     notes: &str,
 ) -> Result<(), AppError> {
-    sqlx::query("SELECT api_update_play_session($1, $2, $3)")
+    sqlx::query("SELECT api_update_note($1, $2, $3)")
         .bind(user_id)
         .bind(id)
         .bind(notes)
@@ -66,7 +66,7 @@ pub async fn update_note(
 }
 
 pub async fn delete_note(pool: &PgPool, user_id: i32, id: i32) -> Result<(), AppError> {
-    sqlx::query("SELECT api_delete_play_session($1, $2)")
+    sqlx::query("SELECT api_delete_note($1, $2)")
         .bind(user_id)
         .bind(id)
         .execute(pool)

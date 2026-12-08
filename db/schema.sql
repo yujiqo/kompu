@@ -119,7 +119,7 @@ CREATE TABLE user_achievements (
 
 CREATE INDEX idx_ua_achievement ON user_achievements (achievement_id);
 
-CREATE TABLE play_sessions (
+CREATE TABLE notes (
   id SERIAL PRIMARY KEY,
   entry_id INT NOT NULL REFERENCES library_entries (id) ON DELETE CASCADE,
   notes TEXT NOT NULL,
@@ -127,7 +127,7 @@ CREATE TABLE play_sessions (
   updated_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_sessions_entry ON play_sessions (entry_id);
+CREATE INDEX idx_notes_entry ON notes (entry_id);
 
 CREATE TABLE goals (
   id SERIAL PRIMARY KEY,

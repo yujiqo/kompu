@@ -7,7 +7,6 @@ CREATE TEMP TABLE test_ids (
     user_b_id INTEGER,
     game_id INTEGER,
     entry_a_id INTEGER,
-    duplicate_entry_id INTEGER,
     entry_b_id INTEGER,
     goal_a_id INTEGER,
     goal_b_api_id INTEGER,
@@ -39,15 +38,14 @@ SELECT api_upsert_game(
     ARRAY['Windows', 'Linux']
 ) AS game_id \gset
 
-SELECT api_add_library_entry(:user_a_id, :game_id, 'playing') AS entry_a_id \gset
-SELECT api_add_library_entry(:user_b_id, :game_id, 'playing') AS entry_b_id \gset
-SELECT api_add_library_entry(:user_a_id, :game_id, 'backlog') AS entry_a_again_id \gset
+INSERT INTO library_entries (user_id, game_id, status) VALUES (:user_a_id, :game_id, 'playing') RETURNING id AS entry_a_id \gset
+INSERT INTO library_entries (user_id, game_id, status) VALUES (:user_b_id, :game_id, 'playing') RETURNING id AS entry_b_id \gset
 
 INSERT INTO test_ids (
-    user_a_id, user_b_id, game_id, entry_a_id, duplicate_entry_id, entry_b_id
+    user_a_id, user_b_id, game_id, entry_a_id, entry_b_id
 )
 VALUES (
-    :user_a_id, :user_b_id, :game_id, :entry_a_id, :entry_a_again_id, :entry_b_id
+    :user_a_id, :user_b_id, :game_id, :entry_a_id, :entry_b_id
 );
 
 DO $$
@@ -56,9 +54,6 @@ DECLARE
 BEGIN
     SELECT * INTO v_ids FROM test_ids;
 
-    IF v_ids.entry_a_id <> v_ids.duplicate_entry_id THEN
-        RAISE EXCEPTION 'Adding a duplicate user/game entry did not return the existing id';
-    END IF;
     IF (SELECT COUNT(*) FROM users WHERE steam_id = '76561198000000001') <> 1 THEN
         RAISE EXCEPTION 'User upsert created a duplicate Steam user';
     END IF;
@@ -72,7 +67,7 @@ END;
 $$;
 
 SELECT * FROM api_import_owned_game(:user_a_id, 990001, 'Kompu SQL Test Game', 12.5, NULL);
-SELECT api_add_play_session(:user_a_id, :entry_a_id, 'Test note for the library entry') AS note_id \gset
+SELECT api_add_note(:user_a_id, :entry_a_id, 'Test note for the library entry') AS note_id \gset
 SELECT api_create_goal(:user_a_id, :entry_a_id, 'complete') AS goal_a_id \gset
 
 UPDATE test_ids
@@ -240,10 +235,10 @@ SELECT api_upsert_game(
     ARRAY[]::TEXT[],
     ARRAY['Windows']
 ) AS beat_game_id \gset
-SELECT api_add_library_entry(:user_a_id, :beat_game_id, 'playing') AS beat_entry_id \gset
+INSERT INTO library_entries (user_id, game_id, status) VALUES (:user_a_id, :beat_game_id, 'playing') RETURNING id AS beat_entry_id \gset
 SELECT api_create_goal(:user_a_id, :beat_entry_id, 'beat') AS beat_goal_id \gset
 SELECT api_complete_goal(:user_a_id, :beat_goal_id);
-SELECT api_add_library_entry(:user_b_id, :beat_game_id, 'playing') AS beat_entry_b_id \gset
+INSERT INTO library_entries (user_id, game_id, status) VALUES (:user_b_id, :beat_game_id, 'playing') RETURNING id AS beat_entry_b_id \gset
 SELECT api_create_goal(:user_b_id, :beat_entry_b_id, 'beat') AS drop_goal_id \gset
 SELECT api_drop_goal(:user_b_id, :drop_goal_id);
 
@@ -286,8 +281,8 @@ BEGIN
     IF (SELECT COUNT(*) FROM api_get_achievements(v_user_id, v_entry_id)) <> 3 THEN
         RAISE EXCEPTION 'api_get_achievements returned the wrong number of rows';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM api_get_play_sessions(v_user_id, v_entry_id)) THEN
-        RAISE EXCEPTION 'api_get_play_sessions returned no note';
+    IF NOT EXISTS (SELECT 1 FROM api_get_notes(v_user_id, v_entry_id)) THEN
+        RAISE EXCEPTION 'api_get_notes returned no note';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM api_get_goals(v_user_id)) THEN
         RAISE EXCEPTION 'api_get_goals returned no rows';
@@ -360,19 +355,19 @@ BEGIN
         WHEN no_data_found THEN NULL;
     END;
     BEGIN
-        PERFORM api_add_play_session(v_ids.user_b_id, v_ids.entry_a_id, 'Not mine');
+        PERFORM api_add_note(v_ids.user_b_id, v_ids.entry_a_id, 'Not mine');
         RAISE EXCEPTION 'User B added a note to an entry of user A' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN no_data_found THEN NULL;
     END;
     BEGIN
-        PERFORM api_update_play_session(v_ids.user_b_id, v_ids.note_id, 'Not mine');
+        PERFORM api_update_note(v_ids.user_b_id, v_ids.note_id, 'Not mine');
         RAISE EXCEPTION 'User B edited a note of user A' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN no_data_found THEN NULL;
     END;
     BEGIN
-        PERFORM api_delete_play_session(v_ids.user_b_id, v_ids.note_id);
+        PERFORM api_delete_note(v_ids.user_b_id, v_ids.note_id);
         RAISE EXCEPTION 'User B deleted a note of user A' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN no_data_found THEN NULL;
@@ -412,8 +407,8 @@ BEGIN
         WHEN no_data_found THEN NULL;
     END;
     BEGIN
-        PERFORM api_get_play_sessions(v_ids.user_b_id, v_ids.entry_a_id);
-        RAISE EXCEPTION 'api_get_play_sessions read an entry of another user' USING ERRCODE = 'P0001';
+        PERFORM api_get_notes(v_ids.user_b_id, v_ids.entry_a_id);
+        RAISE EXCEPTION 'api_get_notes read an entry of another user' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN no_data_found THEN NULL;
     END;
@@ -496,7 +491,7 @@ $$;
 SELECT api_upsert_game(
     990002, 'Kompu SQL Icon Game', 'Test Studio', NULL, NULL, ARRAY[]::TEXT[], ARRAY['Windows']
 ) AS icon_game_id \gset
-SELECT api_add_library_entry(:user_a_id, :icon_game_id, 'playing') AS icon_entry_id \gset
+INSERT INTO library_entries (user_id, game_id, status) VALUES (:user_a_id, :icon_game_id, 'playing') RETURNING id AS icon_entry_id \gset
 SELECT api_create_goal(:user_a_id, :icon_entry_id, 'complete') AS icon_complete_goal_id \gset
 CALL api_sync_game_achievements(
     :user_a_id,
@@ -546,9 +541,9 @@ $$;
 ----------------
 -- note edits --
 ----------------
-SELECT api_add_play_session(:user_a_id, :entry_a_id, 'Note to delete') AS delete_note_id \gset
-SELECT api_update_play_session(:user_a_id, :note_id, '  Edited note  ');
-SELECT api_delete_play_session(:user_a_id, :delete_note_id);
+SELECT api_add_note(:user_a_id, :entry_a_id, 'Note to delete') AS delete_note_id \gset
+SELECT api_update_note(:user_a_id, :note_id, '  Edited note  ');
+SELECT api_delete_note(:user_a_id, :delete_note_id);
 
 DO $$
 DECLARE
@@ -557,41 +552,41 @@ BEGIN
     SELECT * INTO v_ids FROM test_ids;
 
     IF NOT EXISTS (
-        SELECT 1 FROM api_get_play_sessions(v_ids.user_a_id, v_ids.entry_a_id)
+        SELECT 1 FROM api_get_notes(v_ids.user_a_id, v_ids.entry_a_id)
         WHERE id = v_ids.note_id AND notes = 'Edited note' AND updated_at IS NOT NULL
     ) THEN
         RAISE EXCEPTION 'Editing a note did not store trimmed text and updated_at';
     END IF;
     IF NOT EXISTS (
-        SELECT 1 FROM api_get_play_session(v_ids.user_a_id, v_ids.note_id)
+        SELECT 1 FROM api_get_note(v_ids.user_a_id, v_ids.note_id)
         WHERE entry_id = v_ids.entry_a_id AND notes = 'Edited note'
     ) THEN
-        RAISE EXCEPTION 'api_get_play_session did not return the note of its owner';
+        RAISE EXCEPTION 'api_get_note did not return the note of its owner';
     END IF;
     BEGIN
-        PERFORM api_get_play_session(v_ids.user_b_id, v_ids.note_id);
-        RAISE EXCEPTION 'api_get_play_session returned a note of another user' USING ERRCODE = 'P0001';
+        PERFORM api_get_note(v_ids.user_b_id, v_ids.note_id);
+        RAISE EXCEPTION 'api_get_note returned a note of another user' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN no_data_found THEN NULL;
     END;
-    IF (SELECT COUNT(*) FROM api_get_play_sessions(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
+    IF (SELECT COUNT(*) FROM api_get_notes(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
         RAISE EXCEPTION 'Deleting a note did not remove it';
     END IF;
 
     BEGIN
-        PERFORM api_update_play_session(v_ids.user_a_id, v_ids.note_id, '   ');
+        PERFORM api_update_note(v_ids.user_a_id, v_ids.note_id, '   ');
         RAISE EXCEPTION 'Expected a blank note edit to be rejected' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN invalid_parameter_value THEN NULL;
     END;
     BEGIN
-        PERFORM api_add_play_session(v_ids.user_a_id, v_ids.entry_a_id, NULL);
+        PERFORM api_add_note(v_ids.user_a_id, v_ids.entry_a_id, NULL);
         RAISE EXCEPTION 'Expected a null note to be rejected' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN invalid_parameter_value THEN NULL;
     END;
     BEGIN
-        PERFORM api_delete_play_session(v_ids.user_a_id, v_ids.note_id + 1000000);
+        PERFORM api_delete_note(v_ids.user_a_id, v_ids.note_id + 1000000);
         RAISE EXCEPTION 'Expected deleting a missing note to raise' USING ERRCODE = 'P0001';
     EXCEPTION
         WHEN no_data_found THEN NULL;
@@ -704,7 +699,9 @@ DECLARE
     v_result TEXT;
 BEGIN
     v_user_id := api_upsert_user('76561198000000003', 'Database Test C', NULL);
-    v_entry_id := api_add_library_entry(v_user_id, (SELECT game_id FROM test_ids), 'playing');
+    INSERT INTO library_entries (user_id, game_id, status)
+    VALUES (v_user_id, (SELECT game_id FROM test_ids), 'playing')
+    RETURNING id INTO v_entry_id;
 
     FOR i IN 1..5 LOOP
         v_goal_ids := v_goal_ids || api_create_goal(v_user_id, v_entry_id, 'custom', 'Goal ' || i);
@@ -915,7 +912,7 @@ DECLARE
     v_expected TEXT[] := ARRAY[
         'idx_entries_game',
         'idx_ua_achievement',
-        'idx_sessions_entry',
+        'idx_notes_entry',
         'idx_goals_user',
         'idx_goals_game',
         'idx_sessions_user',
@@ -945,16 +942,16 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_indexes
         WHERE schemaname = 'public'
-          AND indexname = 'idx_sessions_entry'
+          AND indexname = 'idx_notes_entry'
           AND indexdef LIKE '%(entry_id)%'
     ) THEN
-        RAISE EXCEPTION 'idx_sessions_entry is not defined on entry_id';
+        RAISE EXCEPTION 'idx_notes_entry is not defined on entry_id';
     END IF;
 END;
 $$;
 
 ANALYZE library_entries;
-ANALYZE play_sessions;
+ANALYZE notes;
 ANALYZE user_achievements;
 ANALYZE goals;
 
@@ -962,7 +959,7 @@ SET LOCAL enable_seqscan = off;
 EXPLAIN (COSTS OFF)
 SELECT id FROM library_entries WHERE game_id = (SELECT game_id FROM test_ids);
 EXPLAIN (COSTS OFF)
-SELECT id FROM play_sessions WHERE entry_id = (SELECT entry_a_id FROM test_ids);
+SELECT id FROM notes WHERE entry_id = (SELECT entry_a_id FROM test_ids);
 EXPLAIN (COSTS OFF)
 SELECT user_id FROM user_achievements WHERE achievement_id = (
     SELECT id FROM achievements

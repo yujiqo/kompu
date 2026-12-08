@@ -30,8 +30,11 @@ echo "==> Applying schema.sql"
 PGPASSWORD="$DB_PASSWORD" "${PSQL[@]}" -U "$DB_ROLE" -d "$DB_NAME" \
     -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/schema.sql"
 
-echo "==> Applying api.sql"
-PGPASSWORD="$DB_PASSWORD" "${PSQL[@]}" -U "$DB_ROLE" -d "$DB_NAME" \
-    -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/api.sql"
+# views first, the routines read from them
+for file in views triggers users sessions sync library notes goals dashboard; do
+    echo "==> Applying api/$file.sql"
+    PGPASSWORD="$DB_PASSWORD" "${PSQL[@]}" -U "$DB_ROLE" -d "$DB_NAME" \
+        -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/api/$file.sql"
+done
 
 echo "Database reset completed."

@@ -91,10 +91,10 @@ Setting `completed` by hand fails with 422 unless every achievement is unlocked.
 
 | Method and path | DB | Input | Output |
 | --- | --- | --- | --- |
-| `GET /api/library/{entry_id}/notes` | `api_get_play_sessions(user_id, entry_id)` | none | `[Note]`, newest first |
-| `POST /api/library/{entry_id}/notes` | `api_add_play_session(user_id, entry_id, notes)`, `api_get_play_session(user_id, id)` | `{"notes": "..."}`, 1 to 10000 characters after trimming | 201 `Note` |
-| `PATCH /api/notes/{id}` | `api_update_play_session(user_id, id, notes)`, `api_get_play_session(user_id, id)` | `{"notes": "..."}` | `Note` |
-| `DELETE /api/notes/{id}` | `api_delete_play_session(user_id, id)` | none | 204 |
+| `GET /api/library/{entry_id}/notes` | `api_get_notes(user_id, entry_id)` | none | `[Note]`, newest first |
+| `POST /api/library/{entry_id}/notes` | `api_add_note(user_id, entry_id, notes)`, `api_get_note(user_id, id)` | `{"notes": "..."}`, 1 to 10000 characters after trimming | 201 `Note` |
+| `PATCH /api/notes/{id}` | `api_update_note(user_id, id, notes)`, `api_get_note(user_id, id)` | `{"notes": "..."}` | `Note` |
+| `DELETE /api/notes/{id}` | `api_delete_note(user_id, id)` | none | 204 |
 
 ## Goals
 

@@ -22,7 +22,7 @@ If the plan is wrong or a decision is missing, stop and ask instead of guessing.
 
 ## Layout
 
-- `db/`: `schema.sql` (tables), `api.sql` (views, triggers, `api_*` routines), `test.sql` (SQL tests), `reset.sh`, `clean.sql`. `practice*.sql` are the owner's SQL practice files, don't touch them.
+- `db/`: `schema.sql` (tables), `api/` (views, triggers and `api_*` routines, one file per area, applied in the order listed in `reset.sh`), `test.sql` (SQL tests), `reset.sh`, `clean.sql`. `practice*.sql` are the owner's SQL practice files, don't touch them.
 - `backend/`: the Rust crate. `main.rs` (startup, router), `config.rs`, `error.rs`, `auth.rs`, `steam.rs`, `sync.rs`, and `src/db/` (SQL calls) and `src/routes/` (handlers), both with one file per area.
 - `web/`: static pages, one JS file per page plus shared `api.js` and `nav.js`. No CSS.
 - `docs/`: see above.
@@ -30,13 +30,13 @@ If the plan is wrong or a decision is missing, stop and ask instead of guessing.
 
 ## Rules
 
-- The DB owns invariants and state transitions: constraints, triggers, achievement sync, goal and library status changes, the library import with its auto-status rule, and every aggregation behind the dashboard. The backend owns auth, Steam I/O, sync orchestration, request validation and HTTP concerns. When a new behavior is about what data is valid or how state changes, it goes in `api.sql` with a test in `test.sql`.
+- The DB owns invariants and state transitions: constraints, triggers, achievement sync, goal and library status changes, the library import with its auto-status rule, and every aggregation behind the dashboard. The backend owns auth, Steam I/O, sync orchestration, request validation and HTTP concerns. When a new behavior is about what data is valid or how state changes, it goes in the matching file in `db/api/` with a test in `test.sql`.
 - The backend writes only through `api_*` routines and reads through `api_get_*` functions or `vw_*` views. No inline `INSERT`, `UPDATE` or `DELETE` in Rust.
 - Every user-scoped routine takes `p_user_id` and filters by it, raising `P0002` when nothing matches. In the backend `user_id` only ever comes from the `AuthUser` extractor.
 - Each concern has one home: Steam HTTP calls in `steam.rs`, SQL strings in `backend/src/db/`, SQLSTATE to HTTP mapping in `error.rs`, sync state in `sync.rs`. Handlers extract, validate, call `db::` or `sync::` and return JSON.
 - Statuses (`backlog`, `playing`, `beaten`, `completed`, `dropped`) and goal types (`beat`, `complete`, `custom`) are English identifiers in the DB. Translation, when it comes, happens in the UI.
 - The frontend renders user text (notes, goal titles, display names, game titles) with `textContent`, never `innerHTML`. No inline `<script>` or `on*=` attributes: the CSP forbids them.
-- Comments are short, lowercase and explain why, not what: Steam API quirks, non-obvious values, security reasons. Don't comment code that reads clearly on its own. Don't leave commented-out code. In SQL the existing `-- section --` headers stay.
+- Comments are short, lowercase and explain why, not what: Steam API quirks, non-obvious values, security reasons. Don't comment code that reads clearly on its own. Don't leave commented-out code.
 - Keep it simple. Don't add options, traits, abstractions or helper functions for one caller.
 - Secrets live only in `.env`, which is gitignored. `.env.example` lists every variable with a safe placeholder. Never log a session token, the Steam API key or a full cookie header.
 
@@ -53,7 +53,7 @@ cd backend && cargo clippy --all-targets -- -D warnings
 cd backend && cargo test
 ```
 
-`reset.sh` drops the database. Only run it against the local dev database. There are no migration files yet: DB changes are edits to `schema.sql` and `api.sql` followed by a reset.
+`reset.sh` drops the database. Only run it against the local dev database. There are no migration files yet: DB changes are edits to `schema.sql` and `db/api/` followed by a reset. A new file in `db/api/` also goes into the list in `reset.sh`.
 
 Don't run anything that talks to the real Steam API in a loop or in tests. Manual checks against Steam use the owner's `STEAM_API_KEY` from `.env`.
 

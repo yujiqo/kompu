@@ -6,13 +6,16 @@ tools, and SQL tests.
 ## Files
 
 - `schema.sql`: creates tables, constraints, indexes, and fixed platform rows.
-- `api.sql`: creates read views, trigger functions, triggers, and functions and
-  procedures for the Rust API. Apply it after `schema.sql`.
+- `api/`: the read views, triggers and `api_*` routines, one file per area:
+  `views.sql`, `triggers.sql`, `users.sql`, `sessions.sql`, `sync.sql`,
+  `library.sql`, `notes.sql`, `goals.sql`, `dashboard.sql`. `reset.sh` applies
+  them in this order after `schema.sql`. Views come first because the routines
+  read from them.
 - `test.sql`: creates temporary test fixtures, exercises the API, triggers,
   transaction rollback, and indexes, then rolls its fixtures back.
 - `clean.sql`: drops the configured database and role. This is destructive.
 - `reset.sh`: removes and recreates the database and role, then applies
-  `schema.sql` and `api.sql`. It does not currently run `test.sql`.
+  `schema.sql` and the files in `api/`. It does not currently run `test.sql`.
 - `practice.sql`, `practice2.sql`, `practice3.sql`: standalone SQL practice
   files just for me to revise sql. They are not part of the reset workflow and may use older tables.
 
@@ -128,7 +131,7 @@ The schema has twelve tables:
 | `library_entries`   | One entry per user and game, including status, cached Steam playtime and last-played time.        |
 | `achievements`      | Achievement metadata for a game, identified by its Steam API name, with icon URLs.                |
 | `user_achievements` | Achievements unlocked by each user, with the unlock timestamp.                                    |
-| `play_sessions`     | User-authored notes attached to a library entry; these are not timed sessions.                    |
+| `notes`             | User-authored notes attached to a library entry.                                                  |
 | `goals`             | A user's `beat`, `complete`, or `custom` goal for a game, with active/achieved/dropped status.    |
 
 ### Key rules
@@ -167,7 +170,7 @@ The schema has twelve tables:
   non-blank `title` (`ck_custom_goal_has_title`). An `achieved` goal needs
   `achieved_at` (`ck_achieved_goal_has_date`). A user can have any number of
   goals per game, including several active goals of the same type.
-- `play_sessions.updated_at` is null until the note is edited for the first time.
+- `notes.updated_at` is null until the note is edited for the first time.
 - `sessions.token_hash` is exactly 32 bytes (a SHA-256 digest) and unique. The
   raw token is never stored, so a leaked database can't be used to log in. A
   session ends 7 days after `last_seen_at` or at `expires_at`, which is set to
@@ -184,7 +187,7 @@ also defines these explicit indexes:
 
 - `idx_entries_game`: look up library entries by game.
 - `idx_ua_achievement`: look up users who unlocked an achievement.
-- `idx_sessions_entry`: look up notes attached to a library entry.
+- `idx_notes_entry`: look up notes attached to a library entry.
 - `idx_goals_user` and `idx_goals_game`: look up goals by user or game.
 - `idx_sessions_user`: look up a user's login sessions.
 
@@ -195,7 +198,7 @@ uses the index of `uq_sessions_token_hash`.
 
 ## Database API
 
-The views and callable routines are defined in `api.sql`.
+The views and callable routines are defined in the files in `api/`.
 
 ### Ownership
 
@@ -229,12 +232,11 @@ when the entry isn't the user's. A list that is only empty returns no rows.
 | `api_import_owned_game(user_id, steam_app_id, title, hours, last_played_at)` | Imports one `GetOwnedGames` item, see below. Returns `(game_id, entry_id, is_new)`.                              |
 | `api_mark_user_synced(user_id)`                              | Sets `users.steam_synced_at = now()` and returns it.                                                                                                     |
 | `api_set_game_assets(steam_app_id, poster_path, header_path)` | Stores the image paths of a game. Blank paths are stored as null. Raises `P0002` for an unknown `steam_app_id`. |
-| `api_add_library_entry(user_id, game_id, status)`            | Adds a user's game entry; if it already exists, returns the existing entry ID. Only tests use it; the backend imports through `api_import_owned_game`. |
 | `api_set_library_status(user_id, entry_id, status)`          | Changes a library status. The completion trigger validates `completed`.                                                                                   |
 | `api_sync_game_achievements(user_id, game_id, achievements)` | Synchronizes the full achievement snapshot, unlocks, icon URLs, library completion status, and active `complete` goals.                                   |
-| `api_add_play_session(user_id, entry_id, notes)`             | Adds a note to the user's entry and returns its ID. Rejects null or blank notes with `22023` and stores the trimmed text.                                  |
-| `api_update_play_session(user_id, note_id, notes)`           | Replaces a note's text and sets `updated_at`. Same validation as adding.                                                                                  |
-| `api_delete_play_session(user_id, note_id)`                  | Deletes a note and returns its ID.                                                                                                                        |
+| `api_add_note(user_id, entry_id, notes)`                    | Adds a note to the user's entry and returns its ID. Rejects null or blank notes with `22023` and stores the trimmed text.                                  |
+| `api_update_note(user_id, note_id, notes)`                  | Replaces a note's text and sets `updated_at`. Same validation as adding.                                                                                  |
+| `api_delete_note(user_id, note_id)`                         | Deletes a note and returns its ID.                                                                                                                        |
 | `api_create_goal(user_id, entry_id, goal_type, title)`       | Creates a goal on the user's entry and returns its ID. `title` is optional and trimmed; a `custom` goal without one fails with `23514`.                   |
 | `api_complete_goal(user_id, goal_id)`                        | Achieves an active goal and sets `achieved_at`. `beat` sets the entry to `beaten` unless it is `completed`, `complete` sets `completed`, `custom` leaves it. |
 | `api_drop_goal(user_id, goal_id)`                            | Marks an active goal as dropped.                                                                                                                          |
@@ -283,8 +285,9 @@ Every routine marked "raises" raises `P0002` as described under ownership.
 - `api_get_entry(user_id, entry_id)`: one row, raises.
 - `api_get_achievements(user_id, entry_id)`: the game's achievements with icon
   URLs and the user's unlocks. Raises.
-- `api_get_play_sessions(user_id, entry_id)`: includes `updated_at`. Raises.
-- `api_get_play_session(user_id, id)`: one note with the same columns, raises.
+- `api_get_notes(user_id, entry_id)`: `(id, entry_id, notes, created_at,
+  updated_at)`, newest first. Raises.
+- `api_get_note(user_id, id)`: one note with the same columns, raises.
 - `api_get_goals(user_id, entry_id)`: `entry_id` is optional and raises when
   given. Newest first by `created_at`, then goal ID.
 - `api_get_goal(user_id, goal_id)`: one row of `vw_goal_progress`, raises.

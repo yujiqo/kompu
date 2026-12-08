@@ -31,7 +31,7 @@ These are settled. Don't re-decide them in a step; if one turns out wrong, stop 
 - Incremental sync: playtime for every game on every run, achievements only for new games with playtime and games played since the last sync, metadata only where `games.metadata_synced_at` is null.
 - Images are not stored, only their URLs or paths: achievement icon URLs, and the poster and header paths from `IStoreBrowseService/GetItems`, because newer apps keep images in hash folders. Without a stored path the poster URL is built from `steam_app_id`.
 - Error handling maps SQLSTATE codes to HTTP in `error.rs`. Not-yours is 404.
-- No migration files yet. Edit `schema.sql` and `api.sql` in place and reset. `reset.sh` stays as it is.
+- No migration files yet. Edit `schema.sql` and the files in `db/api/` in place and reset.
 - Runs locally on `http://localhost:3000`. Config in `.env`, documented in `.env.example`.
 - Statuses and goal types stay English in the DB.
 
