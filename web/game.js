@@ -152,8 +152,9 @@
 
   function updateGoalTitle() {
     const custom = goalType.value === "custom";
-    goalTitle.required = custom;
-    goalTitleLabel.textContent = custom ? "Title" : "Title (optional)";
+    // a hidden required input would block the submit
+    goalTitle.disabled = !custom;
+    goalTitleLabel.hidden = !custom;
   }
 
   goalType.addEventListener("change", updateGoalTitle);
@@ -164,7 +165,10 @@
     try {
       await kompu.api(`/api/library/${entryId}/goals`, {
         method: "POST",
-        body: { goal_type: goalType.value, title: goalTitle.value.trim() || null },
+        body: {
+          goal_type: goalType.value,
+          title: goalTitle.disabled ? null : goalTitle.value.trim() || null,
+        },
       });
       goalTitle.value = "";
       await loadGoals();
