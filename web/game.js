@@ -286,8 +286,8 @@
       const img = document.createElement("img");
       img.alt = "";
       img.loading = "lazy";
-      img.width = 32;
-      img.height = 32;
+      img.width = 64;
+      img.height = 64;
       img.src = icon;
       li.append(img, " ");
     }
