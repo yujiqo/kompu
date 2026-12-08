@@ -1,6 +1,6 @@
 # Architecture
 
-This file describes kompu as it is built. Right now the database, the backend skeleton (config, pool, errors, security headers, static files, health check), auth (Steam login, sessions, `Origin` check), sync (Steam import, achievements, SSE progress, metadata worker) and the library, notes, goals and dashboard endpoints exist, so the backend is complete for the first version. Of the frontend, the shared files and the login, sync and library pages exist. Step 8 adds the other pages. A section marked "planned" has no code yet.
+This file describes kompu as it is built: the database, the Rust backend (auth, sync, the JSON API) and the temporary frontend in `web/`.
 
 ## Overview
 
@@ -52,7 +52,7 @@ There are no migration files yet. Changes are edits to `schema.sql` and `api.sql
 
 ## Backend
 
-The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs`, `sync.rs` and `routes/` with `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals` and `dashboard`.
+The crate lives in `backend/` and is named `kompu`. Files: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs`, `sync.rs` and `routes/` with `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals` and `dashboard`.
 
 | File | Responsibility |
 | --- | --- |
@@ -98,7 +98,7 @@ All redirects are 303 (axum's `Redirect::to`). Any failure in steps 2 to 5 logs 
 
 Sessions are server-side. The cookie holds 32 random bytes from the OS RNG (`rand::rngs::SysRng`, which is what rand 0.10 calls `OsRng`), base64url encoded without padding. The DB stores only the SHA-256 of the token in `sessions.token_hash`, so a leaked database can't be used to log in. A session expires after 7 days without use or 30 days after creation, whichever comes first. Every login creates a new session. Logout deletes the row; "log out everywhere" deletes all of the user's rows.
 
-The cookie is `__Host-kompu_session` with `HttpOnly; Secure; SameSite=Lax; Path=/` and no `Domain`. `HttpOnly` keeps it away from JavaScript, `__Host-` and `Secure` pin it to our exact host over HTTPS, `Lax` keeps it off cross-site POSTs. Chrome and Firefox treat `http://localhost` as secure, so this works locally. TODO: Safari does not, test in Chrome or Firefox.
+The cookie is `__Host-kompu_session` with `HttpOnly; Secure; SameSite=Lax; Path=/` and no `Domain`. `HttpOnly` keeps it away from JavaScript, `__Host-` and `Secure` pin it to our exact host over HTTPS, `Lax` keeps it off cross-site POSTs. Chrome and Firefox treat `http://localhost` as secure, so this works locally. Safari does not, so use Chrome or Firefox.
 
 Every request with a method other than GET, HEAD or OPTIONS must carry an `Origin` header equal to the origin of `PUBLIC_URL` (scheme, host and port), or it gets a 403. This is `auth::require_same_origin`, applied to the whole router with `middleware::from_fn_with_state`.
 

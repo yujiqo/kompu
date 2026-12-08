@@ -2,7 +2,7 @@
 
 Every endpoint of the backend, the DB routine it calls, its input and its output. Paths under `/api` return JSON. Paths under `/auth` redirect. Static files from `web/` are served for everything else.
 
-Status: every endpoint below is built (health in step 3, auth and sessions in step 4, sync in step 5, library, notes, goals and dashboard in step 6). A change to an endpoint updates its entry here.
+A change to an endpoint updates its entry here.
 
 ## Conventions
 

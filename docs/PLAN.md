@@ -63,3 +63,5 @@ Not part of the first version. Keep these out of the steps above.
 - Deployment, HTTPS and a real domain. `PUBLIC_URL` and the cookie flags are already ready for it.
 - Device-bound sessions (DBSC) once browsers support them widely.
 - README screenshots.
+- Length checks in the DB (`char_length` on notes, 10000, and goal titles, 200). Today only the handlers check them (step 6).
+- Steam parser fixtures saved from real responses. Most of `backend/fixtures/steam/` was written by hand after Steam's documented shapes.
