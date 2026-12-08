@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for AI coding agents working on kompu. Read this file, then [docs/PLAN.md](docs/PLAN.md), then the step file you were given in `docs/steps/`.
+Instructions for AI coding agents working on kompu. Read this file first.
 
 ## What this is
 
@@ -13,12 +13,8 @@ It is a PostgreSQL 17 database, a Rust backend (axum, sqlx, reqwest) and a tempo
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the system as it is now: components, the DB/backend split, auth, sync.
 - [docs/API.md](docs/API.md) lists every HTTP endpoint with the DB routine it calls, its input and its output.
 - [docs/DATABASE.md](docs/DATABASE.md) describes the tables, key rules, views and `api_*` routines, and how to reset and test the database.
-- [docs/PLAN.md](docs/PLAN.md) holds the product context, the decisions already made, the step checklist and the deferred work.
-- `docs/steps/N-step.md` is one scoped session of work. Each step lists what to read, the tasks, the acceptance checks, the concepts used and a suggested commit message.
 
-Work on one step at a time. Read the handoff section of the previous step before starting. When you finish, fill in the handoff section of your step (what changed, anything that differs from the plan, what the next step needs to know) and tick the step in `PLAN.md`.
-
-If the plan is wrong or a decision is missing, stop and ask instead of guessing. Don't re-decide things listed under decisions in `PLAN.md`.
+If the docs are wrong or a decision is missing, stop and ask instead of guessing.
 
 ## Layout
 
@@ -59,7 +55,7 @@ Don't run anything that talks to the real Steam API in a loop or in tests. Manua
 
 ## Docs
 
-Docs change in the same change as the code: `docs/ARCHITECTURE.md` when structure or flows change, `docs/API.md` when an endpoint or routine changes, `docs/DATABASE.md` when the schema or DB API changes, and the step file's handoff section.
+Docs change in the same change as the code: `docs/ARCHITECTURE.md` when structure or flows change, `docs/API.md` when an endpoint or routine changes, and `docs/DATABASE.md` when the schema or DB API changes.
 
 Everything in `docs/` uses normal capitalization and follows these rules:
 
@@ -73,5 +69,5 @@ Everything in `docs/` uses normal capitalization and follows these rules:
 
 - Work happens on `main`.
 - The user makes every commit. Never commit, stage, push, tag or open pull requests.
-- Do one step, verify it, then stop and say what changed, what you checked and what to look at before committing.
+- Do one change at a time, verify it, then stop and say what changed, what you checked and what to look at before committing.
 - Suggest a commit message in the form `type(scope): short lowercase imperative`. Types are `feat`, `fix`, `refactor`, `docs`, `test` and `chore`. Scopes are `db`, `backend`, `auth`, `sync`, `web` and `docs`. For example `feat(sync): stream progress over sse` or `fix(db): keep completed status when a beat goal is achieved`.
