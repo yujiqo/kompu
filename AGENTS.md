@@ -12,6 +12,7 @@ It is a PostgreSQL 17 database, a Rust backend (axum, sqlx, reqwest) and a tempo
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the system as it is now: components, the DB/backend split, auth, sync.
 - [docs/API.md](docs/API.md) lists every HTTP endpoint with the DB routine it calls, its input and its output.
+- [docs/DATABASE.md](docs/DATABASE.md) describes the tables, key rules, views and `api_*` routines, and how to reset and test the database.
 - [docs/PLAN.md](docs/PLAN.md) holds the product context, the decisions already made, the step checklist and the deferred work.
 - `docs/steps/N-step.md` is one scoped session of work. Each step lists what to read, the tasks, the acceptance checks, the concepts used and a suggested commit message.
 
@@ -57,7 +58,7 @@ Don't run anything that talks to the real Steam API in a loop or in tests. Manua
 
 ## Docs
 
-Docs change in the same change as the code: `docs/ARCHITECTURE.md` when structure or flows change, `docs/API.md` when an endpoint or routine changes, `db/README.md` when the schema or DB API changes, and the step file's handoff section.
+Docs change in the same change as the code: `docs/ARCHITECTURE.md` when structure or flows change, `docs/API.md` when an endpoint or routine changes, `docs/DATABASE.md` when the schema or DB API changes, and the step file's handoff section.
 
 Everything in `docs/` uses normal capitalization and follows these rules:
 

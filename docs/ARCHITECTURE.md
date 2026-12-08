@@ -46,7 +46,7 @@ The backend writes only through `api_*` routines and reads only through `api_get
 
 ## Database
 
-See [db/README.md](../db/README.md) for every table, view and routine. Tables: `users`, `sessions`, `games`, `genres`, `platforms`, `game_genres`, `game_platforms`, `library_entries`, `achievements`, `user_achievements`, `play_sessions` (notes; the API calls them notes), `goals`.
+See [DATABASE.md](DATABASE.md) for every table, view and routine. Tables: `users`, `sessions`, `games`, `genres`, `platforms`, `game_genres`, `game_platforms`, `library_entries`, `achievements`, `user_achievements`, `play_sessions` (notes; the API calls them notes), `goals`.
 
 There are no migration files yet. Changes are edits to `schema.sql` and `api.sql` followed by `./db/reset.sh`, which drops all data. `db/test.sql` runs in a transaction and rolls back.
 

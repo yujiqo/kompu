@@ -74,7 +74,7 @@ The auto-status rule: a new entry starts as `backlog` when hours are 0 and `play
 
 ### Docs
 
-13. Update `db/README.md` and, if anything differs, `docs/ARCHITECTURE.md` and `docs/API.md`.
+13. Update `docs/DATABASE.md` and, if anything differs, `docs/ARCHITECTURE.md` and `docs/API.md`.
 
 ## Acceptance
 

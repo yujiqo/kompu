@@ -5,17 +5,16 @@ tools, and SQL tests.
 
 ## Files
 
-- `schema.sql` — creates tables, constraints, indexes, and fixed platform rows.
-- `api.sql` — creates read views, trigger functions, triggers, and functions and
+- `schema.sql`: creates tables, constraints, indexes, and fixed platform rows.
+- `api.sql`: creates read views, trigger functions, triggers, and functions and
   procedures for the Rust API. Apply it after `schema.sql`.
-- `test.sql` — creates temporary test fixtures, exercises the API, triggers,
+- `test.sql`: creates temporary test fixtures, exercises the API, triggers,
   transaction rollback, and indexes, then rolls its fixtures back.
-- `clean.sql` — drops the configured database and role. This is destructive.
-- `reset.sh` — removes and recreates the database and role, then applies
+- `clean.sql`: drops the configured database and role. This is destructive.
+- `reset.sh`: removes and recreates the database and role, then applies
   `schema.sql` and `api.sql`. It does not currently run `test.sql`.
-- `practice.sql`, `practice2.sql`, `practice3.sql` — standalone SQL practice
+- `practice.sql`, `practice2.sql`, `practice3.sql`: standalone SQL practice
   files just for me to revise sql. They are not part of the reset workflow and may use older tables.
-- `README.md` — basically this file you're reading now.
 
 ## Resetting and testing
 
@@ -111,10 +110,10 @@ The schema has eleven tables:
 Primary keys and unique constraints create indexes automatically. The schema
 also defines these explicit indexes:
 
-- `idx_entries_game` — look up library entries by game.
-- `idx_ua_achievement` — look up users who unlocked an achievement.
-- `idx_sessions_entry` — look up notes attached to a library entry.
-- `idx_goals_user` and `idx_goals_game` — look up goals by user or game.
+- `idx_entries_game`: look up library entries by game.
+- `idx_ua_achievement`: look up users who unlocked an achievement.
+- `idx_sessions_entry`: look up notes attached to a library entry.
+- `idx_goals_user` and `idx_goals_game`: look up goals by user or game.
 
 Separate indexes on `library_entries.user_id` and `achievements.game_id` are
 unnecessary because the unique indexes on `(user_id, game_id)` and
@@ -126,13 +125,13 @@ The views and callable routines are defined in `api.sql`.
 
 ### Views
 
-- `vw_game_catalog` — game metadata with genre and platform arrays.
-- `vw_library_entries` — library entries joined with game details.
-- `vw_achievement_progress` — total and unlocked achievements per user and
+- `vw_game_catalog`: game metadata with genre and platform arrays.
+- `vw_library_entries`: library entries joined with game details.
+- `vw_achievement_progress`: total and unlocked achievements per user and
   game, with the achievement percentage.
-- `vw_goal_progress` — goals joined with library and achievement progress.
-- `vw_hours_by_genre` — game counts and cached Steam hours grouped by genre.
-- `vw_user_dashboard` — library counts, cached hours, and achievement totals
+- `vw_goal_progress`: goals joined with library and achievement progress.
+- `vw_hours_by_genre`: game counts and cached Steam hours grouped by genre.
+- `vw_user_dashboard`: library counts, cached hours, and achievement totals
   per user.
 
 ### Write routines
@@ -151,7 +150,7 @@ The views and callable routines are defined in `api.sql`.
 | `api_complete_goal(goal_id)`                                 | Achieves an active goal and updates its library entry. A `complete` goal requires 100% of the game's achievements.            |
 | `api_drop_goal(goal_id)`                                     | Marks an active goal as dropped.                                                                                              |
 
-`api_sync_game_achievements` expects a **complete JSON array** containing one
+`api_sync_game_achievements` expects a complete JSON array containing one
 user's achievement state and the game's achievement catalogue. Each item has an
 `api_name`, optional `name`, `description`, and `hidden`, an `unlocked` boolean,
 and an optional `unlocked_at` timestamp. Achievements missing from the supplied
@@ -170,7 +169,7 @@ caller can control the transaction and roll it back if needed.
 - `api_get_genres()`
 - `api_get_platforms()`
 - `api_get_library(user_id)`
-- `api_get_achievements(game_id, user_id)` — `user_id` is optional.
+- `api_get_achievements(game_id, user_id)`: `user_id` is optional.
 - `api_get_play_sessions(user_id, entry_id)`
 - `api_get_goals(user_id)`
 - `api_get_dashboard(user_id)`

@@ -9,7 +9,7 @@ Every user-scoped routine takes `p_user_id` and only touches that user's rows. T
 - `AGENTS.md`
 - `docs/ARCHITECTURE.md`, sections "The DB/backend split" and "Auth"
 - `docs/API.md`, to see which routine each endpoint calls
-- `db/README.md`, `db/schema.sql`, `db/api.sql`, `db/test.sql`
+- `docs/DATABASE.md`, `db/schema.sql`, `db/api.sql`, `db/test.sql`
 
 ## Context
 
@@ -104,7 +104,7 @@ The 7 and 30 day limits appear in more than one routine. Keep them as literals i
 
 ### Docs
 
-28. Update `db/README.md`: tables (eleven becomes twelve), key rules, the routine tables, the new routines.
+28. Update `docs/DATABASE.md`: tables (eleven becomes twelve), key rules, the routine tables, the new routines.
 29. If a routine name or signature ended up different from `docs/API.md`, update `docs/API.md`.
 
 ## Acceptance

@@ -8,7 +8,7 @@ Walk through kompu as a real user from a fresh database, fix what's broken, and 
 
 - `AGENTS.md`
 - `docs/PLAN.md` and every handoff in `docs/steps/`
-- `docs/ARCHITECTURE.md`, `docs/API.md`, `db/README.md`
+- `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/DATABASE.md`
 
 ## Context
 
