@@ -1,6 +1,6 @@
 # Architecture
 
-This file describes kompu as it is built. Right now the database, the backend skeleton (config, pool, errors, security headers, static files, health check), auth (Steam login, sessions, `Origin` check) and sync (Steam import, achievements, SSE progress, metadata worker) exist. The rest of the backend and the frontend sections describe the design that steps 6 to 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
+This file describes kompu as it is built. Right now the database, the backend skeleton (config, pool, errors, security headers, static files, health check), auth (Steam login, sessions, `Origin` check), sync (Steam import, achievements, SSE progress, metadata worker) and the library, notes, goals and dashboard endpoints exist, so the backend is complete for the first version. The frontend sections describe the design that steps 7 and 8 implement, and each step updates this file when its part becomes real. A section marked "planned" has no code yet.
 
 ## Overview
 
@@ -52,7 +52,7 @@ There are no migration files yet. Changes are edits to `schema.sql` and `api.sql
 
 ## Backend
 
-The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs`, `sync.rs` and `routes/` with `health`, `auth`, `me`, `sessions` and `sync`. The other route files are planned.
+The crate lives in `backend/` and is named `kompu`. Built so far: `main.rs`, `config.rs`, `error.rs`, `db.rs`, `auth.rs`, `steam.rs`, `sync.rs` and `routes/` with `health`, `auth`, `me`, `sessions`, `sync`, `library`, `notes`, `goals` and `dashboard`.
 
 | File | Responsibility |
 | --- | --- |
@@ -82,7 +82,7 @@ Queries use sqlx at runtime (`sqlx::query_as::<_, T>(...)`), not the compile-tim
 | `23505` | duplicate | 409 |
 | anything else | | 500 |
 
-Backend-only errors: no or expired session is 401, bad `Origin` is 403, a sync already running is 409, a Steam failure is 502. The body is always `{"error": {"code": "not_found", "message": "..."}}`. For 500 the message is generic and the details go to the log. For a DB error mapped to 404, 409 or 422 the message is the DB's exception message, for example `Library entry 5 not found`. The mapping is `status_for_sqlstate` in `error.rs`.
+Backend-only errors: no or expired session is 401, bad `Origin` is 403, a sync already running is 409, a Steam failure is 502. A failed input check in a handler (unknown status or goal type, a note or title that is blank or too long) is 422, and so is a JSON body that doesn't parse or misses a field (`From<JsonRejection>` in `error.rs`). The body is always `{"error": {"code": "not_found", "message": "..."}}`. For 500 the message is generic and the details go to the log. For a DB error mapped to 404, 409 or 422 the message is the DB's exception message, for example `Library entry 5 not found`. The mapping is `status_for_sqlstate` in `error.rs`.
 
 ## Auth
 

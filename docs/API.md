@@ -2,7 +2,7 @@
 
 Every endpoint of the backend, the DB routine it calls, its input and its output. Paths under `/api` return JSON. Paths under `/auth` redirect. Static files from `web/` are served for everything else.
 
-Status: health (step 3), auth and sessions (step 4) and sync (step 5) are built. The rest is planned. Each step that adds an endpoint updates its entry here to match the code.
+Status: every endpoint below is built (health in step 3, auth and sessions in step 4, sync in step 5, library, notes, goals and dashboard in step 6). A change to an endpoint updates its entry here.
 
 ## Conventions
 
@@ -17,20 +17,24 @@ Shared shapes:
 
 ```
 LibraryEntry {
-  entry_id, game_id, steam_app_id, game_title, developer|null,
+  entry_id, game_id, steam_app_id|null, game_title, developer|null,
   release_date|null, release_date_raw|null, genres: [string], platforms: [string],
   status, hours_played, last_played_at|null, created_at, beaten_at|null, completed_at|null,
-  poster_url, poster_fallback_url
+  poster_url|null, poster_fallback_url|null
 }
 
 Goal {
-  goal_id, entry_id, game_id, steam_app_id, game_title, goal_type, title|null, status,
-  created_at, achieved_at|null, library_status, hours_played,
+  goal_id, entry_id|null, game_id, steam_app_id|null, game_title, goal_type, title|null, status,
+  created_at, achieved_at|null, library_status|null, hours_played|null,
   achievements_total, achievements_unlocked, achievement_percent
 }
 
 Note { id, entry_id, notes, created_at, updated_at|null }
 ```
+
+`release_date` is a `YYYY-MM-DD` string. `steam_app_id`, and with it the poster URLs, is null only for games that didn't come from Steam, which the app doesn't create. In a `Goal`, `entry_id`, `library_status` and `hours_played` are null only if the library entry is gone. The `|null` marks match the nullable columns, so a client should handle them.
+
+Every endpoint with `{entry_id}` in the path returns 404 when the entry isn't the user's, also the list endpoints. The handler reads the entry with `api_get_entry` next to the list, because the list routines return an empty list in that case.
 
 ## Health
 
@@ -78,8 +82,8 @@ The stream stays open with keep-alive comments. When no run is active it sends `
 | --- | --- | --- | --- |
 | `GET /api/library` | `api_get_library(user_id, status)` | query `status` (optional, one of the five statuses) | `[LibraryEntry]`, playing first, then backlog, beaten, completed, dropped |
 | `GET /api/library/{entry_id}` | `api_get_entry(user_id, entry_id)` | none | `LibraryEntry` |
-| `PATCH /api/library/{entry_id}` | `api_set_library_status(user_id, entry_id, status)` | `{"status": "beaten"}` | `LibraryEntry` (re-read with `api_get_entry`) |
-| `GET /api/library/{entry_id}/achievements` | `api_get_achievements(user_id, entry_id)` | none | `[{achievement_id, api_name, name, description, hidden, icon_url, icon_gray_url, unlocked, unlocked_at}]` |
+| `PATCH /api/library/{entry_id}` | `api_set_library_status(user_id, entry_id, status)` | `{"status": "beaten"}`, one of the five statuses | `LibraryEntry` (re-read with `api_get_entry`) |
+| `GET /api/library/{entry_id}/achievements` | `api_get_achievements(user_id, entry_id)` | none | `[{achievement_id, api_name, name|null, description|null, hidden, icon_url|null, icon_gray_url|null, unlocked, unlocked_at|null}]` |
 
 Setting `completed` by hand fails with 422 unless every achievement is unlocked.
 
@@ -88,8 +92,8 @@ Setting `completed` by hand fails with 422 unless every achievement is unlocked.
 | Method and path | DB | Input | Output |
 | --- | --- | --- | --- |
 | `GET /api/library/{entry_id}/notes` | `api_get_play_sessions(user_id, entry_id)` | none | `[Note]`, newest first |
-| `POST /api/library/{entry_id}/notes` | `api_add_play_session(user_id, entry_id, notes)` | `{"notes": "..."}`, 1 to 10000 characters after trimming | 201 `Note` |
-| `PATCH /api/notes/{id}` | `api_update_play_session(user_id, id, notes)` | `{"notes": "..."}` | `Note` |
+| `POST /api/library/{entry_id}/notes` | `api_add_play_session(user_id, entry_id, notes)`, `api_get_play_session(user_id, id)` | `{"notes": "..."}`, 1 to 10000 characters after trimming | 201 `Note` |
+| `PATCH /api/notes/{id}` | `api_update_play_session(user_id, id, notes)`, `api_get_play_session(user_id, id)` | `{"notes": "..."}` | `Note` |
 | `DELETE /api/notes/{id}` | `api_delete_play_session(user_id, id)` | none | 204 |
 
 ## Goals
@@ -103,6 +107,8 @@ Setting `completed` by hand fails with 422 unless every achievement is unlocked.
 | `POST /api/goals/{id}/drop` | `api_drop_goal(user_id, id)` | none | `Goal` |
 
 Completing a `beat` goal sets the entry to `beaten` unless it is already `completed`. Completing a `complete` goal sets `completed` and fails with 422 unless every achievement is unlocked. A `custom` goal doesn't change the entry. A `complete` goal is also achieved automatically by sync when the game reaches 100%.
+
+Create, complete and drop return the goal re-read with `api_get_goals`. A `title` on a `beat` or `complete` goal is stored too, with the same 200 character limit; a blank title is stored as null. Completing a goal that isn't active is 422, dropping one is 404 (`Active goal 5 not found`). Several goals of the same type on one game are allowed.
 
 ## Dashboard
 

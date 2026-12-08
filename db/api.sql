@@ -1075,6 +1075,29 @@ AS $$
     ORDER BY ps.created_at DESC, ps.id DESC;
 $$;
 
+CREATE OR REPLACE FUNCTION api_get_play_session(
+    p_user_id INTEGER,
+    p_session_id INTEGER
+)
+RETURNS TABLE (
+    id INTEGER,
+    entry_id INTEGER,
+    game_id INTEGER,
+    game_title TEXT,
+    notes TEXT,
+    created_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ
+)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT ps.id, ps.entry_id, le.game_id, g.title, ps.notes, ps.created_at, ps.updated_at
+    FROM play_sessions ps
+    JOIN library_entries le ON le.id = ps.entry_id
+    JOIN games g ON g.id = le.game_id
+    WHERE le.user_id = p_user_id AND ps.id = p_session_id;
+$$;
+
 CREATE OR REPLACE FUNCTION api_get_goals(
     p_user_id INTEGER,
     p_entry_id INTEGER DEFAULT NULL

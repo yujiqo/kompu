@@ -515,6 +515,15 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Editing a note did not store trimmed text and updated_at';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM api_get_play_session(v_ids.user_a_id, v_ids.note_id)
+        WHERE entry_id = v_ids.entry_a_id AND notes = 'Edited note'
+    ) THEN
+        RAISE EXCEPTION 'api_get_play_session did not return the note of its owner';
+    END IF;
+    IF EXISTS (SELECT 1 FROM api_get_play_session(v_ids.user_b_id, v_ids.note_id)) THEN
+        RAISE EXCEPTION 'api_get_play_session returned a note of another user';
+    END IF;
     IF (SELECT COUNT(*) FROM api_get_play_sessions(v_ids.user_a_id, v_ids.entry_a_id)) <> 1 THEN
         RAISE EXCEPTION 'Deleting a note did not remove it';
     END IF;

@@ -1,4 +1,5 @@
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -43,6 +44,13 @@ impl From<sqlx::Error> for AppError {
             }
         }
         AppError::Internal(err.to_string())
+    }
+}
+
+// so a bad body gets the same JSON error shape as everything else
+impl From<JsonRejection> for AppError {
+    fn from(rejection: JsonRejection) -> Self {
+        AppError::Invalid(rejection.body_text())
     }
 }
 

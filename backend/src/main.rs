@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{HeaderValue, header};
 use axum::middleware;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::services::ServeDir;
@@ -110,6 +110,31 @@ async fn main() {
         .route("/api/sessions/{id}", delete(routes::sessions::delete_one))
         .route("/api/sync", post(routes::sync::start))
         .route("/api/sync/events", get(routes::sync::events))
+        .route("/api/library", get(routes::library::list))
+        .route(
+            "/api/library/{entry_id}",
+            get(routes::library::get_one).patch(routes::library::set_status),
+        )
+        .route(
+            "/api/library/{entry_id}/achievements",
+            get(routes::library::achievements),
+        )
+        .route(
+            "/api/library/{entry_id}/notes",
+            get(routes::notes::list).post(routes::notes::create),
+        )
+        .route(
+            "/api/notes/{id}",
+            patch(routes::notes::update).delete(routes::notes::delete),
+        )
+        .route("/api/goals", get(routes::goals::list))
+        .route(
+            "/api/library/{entry_id}/goals",
+            get(routes::goals::list_for_entry).post(routes::goals::create),
+        )
+        .route("/api/goals/{id}/complete", post(routes::goals::complete))
+        .route("/api/goals/{id}/drop", post(routes::goals::drop))
+        .route("/api/dashboard", get(routes::dashboard::dashboard))
         .fallback_service(ServeDir::new(web_dir))
         .layer(middleware::from_fn_with_state(
             state.clone(),

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use sqlx::PgPool;
@@ -198,4 +198,330 @@ pub async fn upsert_game(
         .fetch_one(pool)
         .await?;
     Ok(game_id)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct LibraryEntry {
+    pub entry_id: i32,
+    pub game_id: i32,
+    pub steam_app_id: Option<i32>,
+    pub game_title: String,
+    pub developer: Option<String>,
+    pub release_date: Option<NaiveDate>,
+    pub release_date_raw: Option<String>,
+    pub genres: Vec<String>,
+    pub platforms: Vec<String>,
+    pub status: String,
+    pub hours_played: Decimal,
+    pub last_played_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub beaten_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+pub async fn get_library(
+    pool: &PgPool,
+    user_id: i32,
+    status: Option<&str>,
+) -> Result<Vec<LibraryEntry>, AppError> {
+    let entries = sqlx::query_as::<_, LibraryEntry>(
+        "SELECT entry_id, game_id, steam_app_id, game_title, developer, release_date, \
+         release_date_raw, genres, platforms, status, hours_played, last_played_at, created_at, \
+         beaten_at, completed_at FROM api_get_library($1, $2)",
+    )
+    .bind(user_id)
+    .bind(status)
+    .fetch_all(pool)
+    .await?;
+    Ok(entries)
+}
+
+pub async fn get_entry(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: i32,
+) -> Result<LibraryEntry, AppError> {
+    let entry = sqlx::query_as::<_, LibraryEntry>(
+        "SELECT entry_id, game_id, steam_app_id, game_title, developer, release_date, \
+         release_date_raw, genres, platforms, status, hours_played, last_played_at, created_at, \
+         beaten_at, completed_at FROM api_get_entry($1, $2)",
+    )
+    .bind(user_id)
+    .bind(entry_id)
+    .fetch_optional(pool)
+    .await?;
+    // api_get_entry returns no row instead of raising P0002
+    entry.ok_or_else(|| AppError::NotFound(format!("Library entry {entry_id} not found")))
+}
+
+pub async fn set_library_status(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: i32,
+    status: &str,
+) -> Result<(), AppError> {
+    sqlx::query("SELECT api_set_library_status($1, $2, $3)")
+        .bind(user_id)
+        .bind(entry_id)
+        .bind(status)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Achievement {
+    pub achievement_id: i32,
+    pub api_name: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub hidden: bool,
+    pub icon_url: Option<String>,
+    pub icon_gray_url: Option<String>,
+    pub unlocked: bool,
+    pub unlocked_at: Option<DateTime<Utc>>,
+}
+
+pub async fn get_achievements(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: i32,
+) -> Result<Vec<Achievement>, AppError> {
+    let achievements = sqlx::query_as::<_, Achievement>(
+        "SELECT achievement_id, api_name, name, description, hidden, icon_url, icon_gray_url, \
+         unlocked, unlocked_at FROM api_get_achievements($1, $2)",
+    )
+    .bind(user_id)
+    .bind(entry_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(achievements)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Note {
+    pub id: i32,
+    pub entry_id: i32,
+    pub notes: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+pub async fn get_play_sessions(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: i32,
+) -> Result<Vec<Note>, AppError> {
+    let notes = sqlx::query_as::<_, Note>(
+        "SELECT id, entry_id, notes, created_at, updated_at FROM api_get_play_sessions($1, $2)",
+    )
+    .bind(user_id)
+    .bind(entry_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(notes)
+}
+
+pub async fn get_play_session(pool: &PgPool, user_id: i32, id: i32) -> Result<Note, AppError> {
+    let note = sqlx::query_as::<_, Note>(
+        "SELECT id, entry_id, notes, created_at, updated_at FROM api_get_play_session($1, $2)",
+    )
+    .bind(user_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    // api_get_play_session returns no row instead of raising P0002
+    note.ok_or_else(|| AppError::NotFound(format!("Note {id} not found")))
+}
+
+pub async fn add_play_session(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: i32,
+    notes: &str,
+) -> Result<i32, AppError> {
+    let id = sqlx::query_scalar("SELECT api_add_play_session($1, $2, $3)")
+        .bind(user_id)
+        .bind(entry_id)
+        .bind(notes)
+        .fetch_one(pool)
+        .await?;
+    Ok(id)
+}
+
+pub async fn update_play_session(
+    pool: &PgPool,
+    user_id: i32,
+    id: i32,
+    notes: &str,
+) -> Result<(), AppError> {
+    sqlx::query("SELECT api_update_play_session($1, $2, $3)")
+        .bind(user_id)
+        .bind(id)
+        .bind(notes)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_play_session(pool: &PgPool, user_id: i32, id: i32) -> Result<(), AppError> {
+    sqlx::query("SELECT api_delete_play_session($1, $2)")
+        .bind(user_id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Goal {
+    pub goal_id: i32,
+    pub entry_id: Option<i32>,
+    pub game_id: i32,
+    pub steam_app_id: Option<i32>,
+    pub game_title: String,
+    pub goal_type: String,
+    pub title: Option<String>,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub achieved_at: Option<DateTime<Utc>>,
+    pub library_status: Option<String>,
+    pub hours_played: Option<Decimal>,
+    pub achievements_total: i64,
+    pub achievements_unlocked: i64,
+    pub achievement_percent: Decimal,
+}
+
+pub async fn get_goals(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: Option<i32>,
+) -> Result<Vec<Goal>, AppError> {
+    let goals = sqlx::query_as::<_, Goal>(
+        "SELECT goal_id, entry_id, game_id, steam_app_id, game_title, goal_type, title, status, \
+         created_at, achieved_at, library_status, hours_played, achievements_total, \
+         achievements_unlocked, achievement_percent FROM api_get_goals($1, $2)",
+    )
+    .bind(user_id)
+    .bind(entry_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(goals)
+}
+
+pub async fn create_goal(
+    pool: &PgPool,
+    user_id: i32,
+    entry_id: i32,
+    goal_type: &str,
+    title: Option<&str>,
+) -> Result<i32, AppError> {
+    let goal_id = sqlx::query_scalar("SELECT api_create_goal($1, $2, $3, $4)")
+        .bind(user_id)
+        .bind(entry_id)
+        .bind(goal_type)
+        .bind(title)
+        .fetch_one(pool)
+        .await?;
+    Ok(goal_id)
+}
+
+pub async fn complete_goal(pool: &PgPool, user_id: i32, goal_id: i32) -> Result<(), AppError> {
+    sqlx::query("SELECT api_complete_goal($1, $2)")
+        .bind(user_id)
+        .bind(goal_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn drop_goal(pool: &PgPool, user_id: i32, goal_id: i32) -> Result<(), AppError> {
+    sqlx::query("SELECT api_drop_goal($1, $2)")
+        .bind(user_id)
+        .bind(goal_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct DashboardTotals {
+    pub games_total: i64,
+    pub games_backlog: i64,
+    pub games_playing: i64,
+    pub games_beaten: i64,
+    pub games_completed: i64,
+    pub games_dropped: i64,
+    pub hours_total: Decimal,
+    pub achievements_total: i64,
+    pub achievements_unlocked: i64,
+    pub achievement_percent: Decimal,
+}
+
+pub async fn get_dashboard(pool: &PgPool, user_id: i32) -> Result<DashboardTotals, AppError> {
+    let totals = sqlx::query_as::<_, DashboardTotals>(
+        "SELECT games_total, games_backlog, games_playing, games_beaten, games_completed, \
+         games_dropped, hours_total, achievements_total, achievements_unlocked, \
+         achievement_percent FROM api_get_dashboard($1)",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    // api_get_dashboard returns no row instead of raising P0002
+    totals.ok_or_else(|| AppError::NotFound(format!("User {user_id} not found")))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct GenreHours {
+    pub genre_name: String,
+    pub games_in_genre: i64,
+    pub total_hours: Decimal,
+}
+
+pub async fn get_hours_by_genre(pool: &PgPool, user_id: i32) -> Result<Vec<GenreHours>, AppError> {
+    let rows = sqlx::query_as::<_, GenreHours>(
+        "SELECT genre_name, games_in_genre, total_hours FROM api_get_hours_by_genre($1)",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct GoalsInMonth {
+    pub month: String,
+    pub achieved: i64,
+}
+
+pub async fn get_goals_achieved_by_month(
+    pool: &PgPool,
+    user_id: i32,
+) -> Result<Vec<GoalsInMonth>, AppError> {
+    let rows = sqlx::query_as::<_, GoalsInMonth>(
+        "SELECT month, achieved FROM api_get_goals_achieved_by_month($1)",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct MetadataProgress {
+    pub games_total: i64,
+    pub games_with_metadata: i64,
+}
+
+pub async fn get_metadata_progress(
+    pool: &PgPool,
+    user_id: i32,
+) -> Result<MetadataProgress, AppError> {
+    let row = sqlx::query_as::<_, MetadataProgress>(
+        "SELECT games_total, games_with_metadata FROM api_get_metadata_progress($1)",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
 }

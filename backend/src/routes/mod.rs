@@ -1,5 +1,9 @@
 pub mod auth;
+pub mod dashboard;
+pub mod goals;
 pub mod health;
+pub mod library;
 pub mod me;
+pub mod notes;
 pub mod sessions;
 pub mod sync;

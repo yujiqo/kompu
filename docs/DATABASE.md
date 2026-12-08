@@ -245,6 +245,8 @@ caller can control the transaction and roll it back if needed.
 - `api_get_achievements(user_id, entry_id)`: the game's achievements with icon
   URLs and the user's unlocks. No rows if the entry isn't the user's.
 - `api_get_play_sessions(user_id, entry_id)`: includes `updated_at`.
+- `api_get_play_session(user_id, id)`: one note with the same columns, or no
+  row if it isn't the user's.
 - `api_get_goals(user_id, entry_id)`: `entry_id` is optional. Newest first by
   `created_at`, then goal ID.
 - `api_get_goals_achieved_by_month(user_id)`: `(month, achieved)` with months as
