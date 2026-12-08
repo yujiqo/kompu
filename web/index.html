@@ -4,9 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>kompu</title>
+  <script src="/index.js" defer></script>
 </head>
 <body>
-  <h1>kompu</h1>
-  <p>Placeholder page. Step 7 replaces it.</p>
+  <main id="login" hidden>
+    <h1>kompu</h1>
+    <p>Track your Steam backlog: set goals without deadlines, keep notes while you play and see your stats.</p>
+    <p id="login-error" hidden><strong>Login with Steam didn't work. Please try again.</strong></p>
+    <p><a href="/auth/steam">Sign in through Steam</a></p>
+  </main>
 </body>
 </html>

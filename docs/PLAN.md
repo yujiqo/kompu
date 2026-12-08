@@ -4,7 +4,7 @@ The general plan for building kompu. Agents read this for context before working
 
 ## Product
 
-A user opens kompu and logs in with Steam. On the first login their library, playtime and achievements are imported while a spinner shows progress. Game metadata (developer, genres, platforms, release date) keeps loading in the background after that.
+A user opens kompu and logs in with Steam. On the first login their library, playtime and achievements are imported while a progress bar shows how far it is. Game metadata (developer, genres, platforms, release date) keeps loading in the background after that.
 
 They can then:
 
@@ -23,7 +23,7 @@ No deadlines on goals is a design choice, not a missing feature.
 
 These are settled. Don't re-decide them in a step; if one turns out wrong, stop and ask.
 
-- Stack: PostgreSQL 17, Rust backend with axum, sqlx (runtime queries), reqwest, tokio. Frontend is temporary plain HTML, vanilla JS and one CSS file.
+- Stack: PostgreSQL 17, Rust backend with axum, sqlx (runtime queries), reqwest, tokio. Frontend is temporary plain HTML and vanilla JS, with no CSS: browser default styles only.
 - The DB owns invariants and state transitions, the backend owns auth, Steam I/O, sync orchestration, validation and HTTP. See [ARCHITECTURE.md](ARCHITECTURE.md#the-dbbackend-split).
 - The backend writes only through `api_*` routines. Ownership is a `user_id` filter inside each routine that raises `P0002`.
 - Auth is Steam OpenID 2.0 with server-side sessions: hashed random token in the `sessions` table, `__Host-` HttpOnly Secure SameSite=Lax cookie, 7 days idle and 30 days absolute expiry, `Origin` check on writes, strict CSP, login `state` cookie. No JWT.
@@ -45,7 +45,7 @@ Each step is one agent session. Steps 1 and 2 need only PostgreSQL. Step 3 needs
 - [x] [Step 4](steps/4-step.md): Auth: Steam OpenID, sessions, `AuthUser`, `Origin` check, `/api/me`, sessions endpoints
 - [x] [Step 5](steps/5-step.md): Steam client and sync: library, achievements, SSE, metadata worker
 - [x] [Step 6](steps/6-step.md): Library, notes, goals and dashboard endpoints
-- [ ] [Step 7](steps/7-step.md): Frontend: shared JS and CSS, login, sync spinner, library
+- [x] [Step 7](steps/7-step.md): Frontend: shared JS, login, sync progress, library
 - [ ] [Step 8](steps/8-step.md): Frontend: game page, goals, dashboard, sessions
 - [ ] [Step 9](steps/9-step.md): End-to-end pass with a real Steam account, README, docs refresh
 

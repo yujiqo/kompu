@@ -78,8 +78,9 @@ impl From<SteamError> for AppError {
     fn from(err: SteamError) -> Self {
         match err {
             SteamError::PrivateLibrary => AppError::Invalid(
-                "Your Steam game details are private. Set them to public in the Steam \
-                 privacy settings and sync again."
+                "Your Steam game details are private. In Steam, open your Profile, then \
+                 Edit Profile, Privacy Settings, and set Game details to Public. Then sync \
+                 again."
                     .to_string(),
             ),
             SteamError::NoStats => {

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Syncing - kompu</title>
+  <script src="/api.js" defer></script>
+  <script src="/sync.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>kompu</h1>
+    <div id="working">
+      <p id="phase">Connecting to Steam</p>
+      <p><progress id="bar"></progress> <span id="count"></span></p>
+    </div>
+    <div id="failed" hidden>
+      <p><strong id="message"></strong></p>
+      <button type="button" id="retry">Try again</button>
+    </div>
+  </main>
+</body>
+</html>

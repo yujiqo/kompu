@@ -6,7 +6,7 @@ Instructions for AI coding agents working on kompu. Read this file, then [docs/P
 
 kompu (full name komputeka) is a backlog tracker for Steam games. A user logs in with Steam, their library and achievements are imported, and they can set goals for games without deadlines, keep notes while playing, and look at statistics on a dashboard. Data stays in sync with Steam as much as Steam allows.
 
-It is a PostgreSQL 17 database, a Rust backend (axum, sqlx, reqwest) and a temporary plain HTML/JS/CSS frontend served by the backend. It runs locally on `http://localhost:3000` for now.
+It is a PostgreSQL 17 database, a Rust backend (axum, sqlx, reqwest) and a temporary plain HTML and JS frontend (no CSS) served by the backend. It runs locally on `http://localhost:3000` for now.
 
 ## How to use the docs
 
@@ -24,7 +24,7 @@ If the plan is wrong or a decision is missing, stop and ask instead of guessing.
 
 - `db/`: `schema.sql` (tables), `api.sql` (views, triggers, `api_*` routines), `test.sql` (SQL tests), `reset.sh`, `clean.sql`. `practice*.sql` are the owner's SQL practice files, don't touch them.
 - `backend/`: the Rust crate. `main.rs` (startup, router), `config.rs`, `error.rs`, `auth.rs`, `steam.rs`, `sync.rs`, `db.rs`, `routes/` with one file per area.
-- `web/`: static pages, one JS file per page plus shared `api.js` and `nav.js`, one `style.css`.
+- `web/`: static pages, one JS file per page plus shared `api.js` and `nav.js`. No CSS.
 - `docs/`: see above.
 - `scripts/`: `db-start.sh` and `db-stop.sh` run a local PostgreSQL with its data in `.pgdata/`.
 
