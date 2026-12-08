@@ -2,9 +2,6 @@
 
 (function () {
   const nav = document.getElementById("nav");
-  if (!nav) {
-    return;
-  }
 
   // after logout the back button can restore this page from the bfcache with
   // the old data, so reload it and let the API answer 401
