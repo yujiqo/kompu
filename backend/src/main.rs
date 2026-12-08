@@ -24,9 +24,10 @@ use tracing_subscriber::EnvFilter;
 use crate::config::Config;
 use crate::sync::SyncHub;
 
+// achievement icon URLs from GetSchemaForGame point at steamcdn-a.akamaihd.net
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-    img-src 'self' https://*.steamstatic.com; connect-src 'self'; object-src 'none'; \
-    base-uri 'none'; frame-ancestors 'none'";
+    img-src 'self' https://*.steamstatic.com https://steamcdn-a.akamaihd.net; \
+    connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 #[derive(Clone)]
 pub struct AppState {

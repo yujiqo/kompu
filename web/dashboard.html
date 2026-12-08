@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard - kompu</title>
+  <script src="/api.js" defer></script>
+  <script src="/nav.js" defer></script>
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header id="nav"></header>
+  <main>
+    <h1>Dashboard</h1>
+    <p id="error" hidden></p>
+    <div id="content" hidden>
+      <h2>Totals</h2>
+      <table>
+        <tbody id="totals"></tbody>
+      </table>
+
+      <h2>Games by status</h2>
+      <table>
+        <tbody id="statuses"></tbody>
+      </table>
+
+      <h2>Hours by genre</h2>
+      <p id="metadata" hidden></p>
+      <p id="genres-empty" hidden>No genre data yet.</p>
+      <table>
+        <tbody id="genres"></tbody>
+      </table>
+
+      <h2>Goals achieved per month</h2>
+      <p id="months-empty" hidden>No goals achieved yet.</p>
+      <table>
+        <tbody id="months"></tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

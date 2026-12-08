@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game - kompu</title>
+  <script src="/api.js" defer></script>
+  <script src="/nav.js" defer></script>
+  <script src="/game.js" defer></script>
+</head>
+<body>
+  <header id="nav"></header>
+  <main>
+    <p id="error" hidden></p>
+    <div id="missing" hidden>
+      <h1>Game not found</h1>
+      <p><a href="/library.html">Back to the library</a></p>
+    </div>
+    <div id="game" hidden>
+      <p><img id="poster" alt="" width="200" height="300" hidden></p>
+      <h1 id="title"></h1>
+      <ul id="details"></ul>
+
+      <h2>Status</h2>
+      <p>
+        <select id="status">
+          <option value="backlog">backlog</option>
+          <option value="playing">playing</option>
+          <option value="beaten">beaten</option>
+          <option value="completed">completed</option>
+          <option value="dropped">dropped</option>
+        </select>
+        <strong id="status-error" hidden></strong>
+      </p>
+
+      <h2>Goals</h2>
+      <form id="goal-form">
+        <p>
+          <label>Type
+            <select id="goal-type">
+              <option value="beat">beat</option>
+              <option value="complete">complete</option>
+              <option value="custom">custom</option>
+            </select>
+          </label>
+          <label><span id="goal-title-label">Title (optional)</span>
+            <input id="goal-title" maxlength="200">
+          </label>
+          <button type="submit">Add goal</button>
+        </p>
+        <p><strong id="goal-error" hidden></strong></p>
+      </form>
+      <p id="goals-empty" hidden>No goals yet.</p>
+      <ul id="goals"></ul>
+
+      <h2>Notes</h2>
+      <form id="note-form">
+        <p><textarea id="note-text" rows="4" cols="60" maxlength="10000" required></textarea></p>
+        <p><button type="submit">Add note</button> <strong id="note-error" hidden></strong></p>
+      </form>
+      <p id="notes-empty" hidden>No notes yet.</p>
+      <ul id="notes"></ul>
+
+      <h2>Achievements</h2>
+      <p id="achievements-summary"></p>
+      <ul id="achievements"></ul>
+    </div>
+  </main>
+</body>
+</html>
