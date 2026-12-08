@@ -231,7 +231,23 @@ pub async fn get_schema_for_game(
 
 fn parse_schema(body: &str) -> Result<Vec<SchemaAchievement>, SteamError> {
     let body: SchemaResponse = parse(body)?;
-    Ok(body.game.stats.achievements)
+    let mut achievements = body.game.stats.achievements;
+    for achievement in &mut achievements {
+        achievement.icon = achievement.icon.take().map(icon_url);
+        achievement.icongray = achievement.icongray.take().map(icon_url);
+    }
+    Ok(achievements)
+}
+
+// the schema still returns steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/ urls,
+// which answer 404 for newer games. the same files are on shared.fastly.steamstatic.com
+fn icon_url(url: String) -> String {
+    match url.split_once("/steamcommunity/public/images/apps/") {
+        Some((_, rest)) => {
+            format!("https://shared.fastly.steamstatic.com/community_assets/images/apps/{rest}")
+        }
+        None => url,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -519,6 +535,16 @@ mod tests {
         assert_eq!(achievements[0].display_name.as_deref(), Some("Lab Rat"));
         assert_eq!(achievements[1].hidden, 1);
         assert_eq!(achievements[1].description, None);
+        assert_eq!(
+            achievements[0].icon.as_deref(),
+            Some("https://shared.fastly.steamstatic.com/community_assets/images/apps/400/a.jpg")
+        );
+        assert_eq!(
+            achievements[0].icongray.as_deref(),
+            Some(
+                "https://shared.fastly.steamstatic.com/community_assets/images/apps/400/a_gray.jpg"
+            )
+        );
 
         assert!(
             parse_schema(&fixture("schema_no_achievements.json"))

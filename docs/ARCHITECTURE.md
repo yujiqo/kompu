@@ -107,7 +107,7 @@ Every request with a method other than GET, HEAD or OPTIONS must carry an `Origi
 Every response carries:
 
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.steamstatic.com https://steamcdn-a.akamaihd.net; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://*.steamstatic.com; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: same-origin
 ```
@@ -138,7 +138,7 @@ Steam errors are a `steam::SteamError`: `PrivateLibrary`, `NoStats` (HTTP 400 wi
 
 The parsers are tested with JSON fixtures in `backend/fixtures/steam/`. They were written by hand after Steam's response shapes, not saved from real responses, except `store_items.json`, which is a shortened real `GetItems` response.
 
-Images are not stored, only their paths. Older apps keep their images at `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/<appid>/library_600x900.jpg` and `header.jpg`, but newer apps keep each image in its own hash folder, like `.../apps/5482350/b3ba9ff7.../library_capsule.jpg`, which can't be built from the app ID. `IStoreBrowseService/GetItems` (with `data_request.include_assets`, no API key needed, not officially documented) returns for each app an `asset_url_format` like `steam/apps/620/${FILENAME}?t=1790187113` and file names for `library_capsule` and `header`. `steam::get_store_assets` fills the format and sync stores the results in `games.poster_path` and `header_path`. The backend builds `poster_url` and `poster_fallback_url` from these paths, and from the old pattern while a path is null (`routes/library.rs`). An unknown app comes back with `success: 15` and no assets, so it is skipped and asked again on the next run. Achievement icon URLs come from `GetSchemaForGame` and are stored in `achievements.icon_url` and `icon_gray_url`.
+Images are not stored, only their paths. Older apps keep their images at `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/<appid>/library_600x900.jpg` and `header.jpg`, but newer apps keep each image in its own hash folder, like `.../apps/5482350/b3ba9ff7.../library_capsule.jpg`, which can't be built from the app ID. `IStoreBrowseService/GetItems` (with `data_request.include_assets`, no API key needed, not officially documented) returns for each app an `asset_url_format` like `steam/apps/620/${FILENAME}?t=1790187113` and file names for `library_capsule` and `header`. `steam::get_store_assets` fills the format and sync stores the results in `games.poster_path` and `header_path`. The backend builds `poster_url` and `poster_fallback_url` from these paths, and from the old pattern while a path is null (`routes/library.rs`). An unknown app comes back with `success: 15` and no assets, so it is skipped and asked again on the next run. Achievement icon URLs come from `GetSchemaForGame` and are stored in `achievements.icon_url` and `icon_gray_url`. The schema still returns them on `https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/`, where newer games answer 404 with an HTML page (Firefox then blocks it with OpaqueResponseBlocking). `steam::parse_schema` rewrites that prefix to `https://shared.fastly.steamstatic.com/community_assets/images/apps/`, which serves the same files for old and new games.
 
 ## Frontend
 
