@@ -2,6 +2,7 @@
 
 (function () {
   const statuses = ["backlog", "playing", "beaten", "completed", "dropped"];
+  const columns = 6;
   const tabs = document.getElementById("tabs");
   const list = document.getElementById("list");
   const empty = document.getElementById("empty");
@@ -26,11 +27,12 @@
 
   function poster(entry) {
     const img = document.createElement("img");
-    img.alt = "";
+    img.alt = entry.game_title;
+    img.title = entry.game_title;
     img.loading = "lazy";
-    img.width = 100;
-    img.height = 150;
-    // not every game has a 600x900 poster, so try the header image, then show only the title
+    img.width = 200;
+    img.height = 300;
+    // not every game has a 600x900 poster, so try the header image, then show the title
     let triedFallback = false;
     img.addEventListener("error", () => {
       if (entry.poster_fallback_url && !triedFallback) {
@@ -39,24 +41,30 @@
         img.removeAttribute("height");
         img.src = entry.poster_fallback_url;
       } else {
-        img.nextElementSibling.remove();
-        img.remove();
+        img.replaceWith(entry.game_title);
       }
     });
     img.src = entry.poster_url;
     return img;
   }
 
-  function item(entry) {
-    const li = document.createElement("li");
+  function cell(entry) {
+    const td = document.createElement("td");
     const link = document.createElement("a");
     link.href = `/game.html?entry=${entry.entry_id}`;
-    if (entry.poster_url) {
-      link.append(poster(entry), document.createElement("br"));
+    link.append(entry.poster_url ? poster(entry) : entry.game_title);
+    td.append(link);
+    return td;
+  }
+
+  function rows(entries) {
+    const result = [];
+    for (let i = 0; i < entries.length; i += columns) {
+      const tr = document.createElement("tr");
+      tr.append(...entries.slice(i, i + columns).map(cell));
+      result.push(tr);
     }
-    link.append(entry.game_title);
-    li.append(link, ` - ${entry.hours_played} h, ${entry.status}`);
-    return li;
+    return result;
   }
 
   async function load() {
@@ -64,7 +72,7 @@
     try {
       const entries = await kompu.api(path);
       error.hidden = true;
-      list.replaceChildren(...entries.map(item));
+      list.replaceChildren(...rows(entries));
       if (entries.length === 0) {
         empty.textContent = status
           ? `No ${status} games.`
