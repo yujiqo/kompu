@@ -47,7 +47,7 @@ Each step is one agent session. Steps 1 and 2 need only PostgreSQL. Step 3 needs
 - [x] [Step 6](steps/6-step.md): Library, notes, goals and dashboard endpoints
 - [x] [Step 7](steps/7-step.md): Frontend: shared JS, login, sync progress, library
 - [x] [Step 8](steps/8-step.md): Frontend: game page, goals, dashboard, sessions
-- [ ] [Step 9](steps/9-step.md): End-to-end pass with a real Steam account, README, docs refresh
+- [x] [Step 9](steps/9-step.md): End-to-end pass with a real Steam account, README, docs refresh
 
 ## Deferred
 
